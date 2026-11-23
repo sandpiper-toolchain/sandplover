@@ -22,6 +22,44 @@ aeolian_path = _get_aeolian_path()
 hdf_path = _get_landsat_path()
 
 
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def golf_cube():
+    """Fresh DataCube from the golf dataset (no stratigraphy)."""
+    return DataCube(golf_path)
+
+
+@pytest.fixture
+def golf_with_strat():
+    """DataCube from the golf dataset with mesh stratigraphy pre-computed."""
+    cube = DataCube(golf_path)
+    cube.stratigraphy_from("eta", dz=0.1)
+    return cube
+
+
+@pytest.fixture
+def golf_strat_pair():
+    """Linked (DataCube, StratigraphyCube) pair built from the golf dataset."""
+    data = DataCube(golf_path)
+    strat = StratigraphyCube.from_DataCube(data, dz=0.1)
+    return data, strat
+
+
+@pytest.fixture
+def landsat_cube():
+    """Fresh DataCube from the Landsat HDF5 dataset."""
+    return DataCube(hdf_path)
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
 @mock.patch("sandplover.cube.NetCDFIO")
 class TestDataCubeInitializationArguments:
 
@@ -48,12 +86,11 @@ class TestDataCubeInitializationArguments:
 
 class TestDataCubeNoStratigraphy:
 
-    def test_init_cube_from_path_golf(self):
-        golf = DataCube(golf_path)
-        assert golf._data_path == golf_path
-        assert golf.dataio.io_type == "file"
-        assert golf._planform_set == {}
-        assert golf._section_set == {}
+    def test_init_cube_from_path_golf(self, golf_cube):
+        assert golf_cube._data_path == golf_path
+        assert golf_cube.dataio.io_type == "file"
+        assert golf_cube._planform_set == {}
+        assert golf_cube._section_set == {}
 
     def test_error_init_empty_cube(self):
         with pytest.raises(TypeError):
@@ -72,6 +109,7 @@ class TestDataCubeNoStratigraphy:
             _ = DataCube(9)
 
     def test_stratigraphy_from_eta(self):
+        # Two independent cubes: stratigraphy_from on one must not affect the other.
         golf0 = DataCube(golf_path)
         golf1 = DataCube(golf_path)
         golf0.stratigraphy_from("eta")
@@ -82,193 +120,154 @@ class TestDataCubeNoStratigraphy:
         golf = DataCube(golf_path, stratigraphy_from="eta")
         assert golf._knows_stratigraphy is True
 
-    def test_stratigraphy_from_default_noargument(self):
-        golf = DataCube(golf_path)
-        golf.stratigraphy_from()
-        assert golf._knows_stratigraphy is True
+    def test_stratigraphy_from_default_noargument(self, golf_cube):
+        golf_cube.stratigraphy_from()
+        assert golf_cube._knows_stratigraphy is True
 
-    def test_slice_op(self):
-        golf = DataCube(golf_path)
-        slc = golf["eta"]
+    def test_slice_op(self, golf_cube):
+        slc = golf_cube["eta"]
         assert type(slc) is xr.core.dataarray.DataArray
         assert slc.ndim == 3
         assert type(slc.values) is np.ndarray
 
-    def test_slice_op_invalid_name(self):
-        golf = DataCube(golf_path)
+    def test_slice_op_invalid_name(self, golf_cube):
         with pytest.raises(AttributeError):
-            _ = golf["nonexistentattribute"]
+            _ = golf_cube["nonexistentattribute"]
 
-    def test_register_section(self):
-        golf = DataCube(golf_path)
-        golf.register_section("testsection", StrikeSection(distance_idx=10))
-        assert golf.sections is golf.section_set
-        assert len(golf.sections) == 1
-        assert "testsection" in golf.sections
+    def test_register_section(self, golf_cube):
+        golf_cube.register_section("testsection", StrikeSection(distance_idx=10))
+        assert golf_cube.sections is golf_cube.section_set
+        assert len(golf_cube.sections) == 1
+        assert "testsection" in golf_cube.sections
         with pytest.raises(TypeError, match=r"`SectionInstance` .*"):
-            golf.register_section("fail1", "astring")
+            golf_cube.register_section("fail1", "astring")
         with pytest.raises(TypeError, match=r"`SectionInstance` .*"):
-            golf.register_section("fail2", 22)
+            golf_cube.register_section("fail2", 22)
         with pytest.raises(TypeError, match=r"`name` .*"):
-            golf.register_section(22, StrikeSection(distance_idx=10))
+            golf_cube.register_section(22, StrikeSection(distance_idx=10))
 
-    def test_sections_slice_op(self):
-        golf = DataCube(golf_path)
-        golf.register_section("testsection", StrikeSection(distance_idx=10))
-        assert "testsection" in golf.sections
-        slc = golf.sections["testsection"]
+    def test_sections_slice_op(self, golf_cube):
+        golf_cube.register_section("testsection", StrikeSection(distance_idx=10))
+        assert "testsection" in golf_cube.sections
+        slc = golf_cube.sections["testsection"]
         assert issubclass(type(slc), BaseSection)
 
-    def test_register_planform(self):
-        golf = DataCube(golf_path)
-        golf.register_planform("testplanform", Planform(idx=10))
-        assert golf.planforms is golf.planform_set
-        assert len(golf.planforms) == 1
-        assert "testplanform" in golf.planforms
+    def test_register_planform(self, golf_cube):
+        golf_cube.register_planform("testplanform", Planform(idx=10))
+        assert golf_cube.planforms is golf_cube.planform_set
+        assert len(golf_cube.planforms) == 1
+        assert "testplanform" in golf_cube.planforms
         with pytest.raises(TypeError, match=r"`PlanformInstance` .*"):
-            golf.register_planform("fail1", "astring")
+            golf_cube.register_planform("fail1", "astring")
         with pytest.raises(TypeError, match=r"`PlanformInstance` .*"):
-            golf.register_planform("fail2", 22)
+            golf_cube.register_planform("fail2", 22)
         with pytest.raises(TypeError, match=r"`name` .*"):
-            golf.register_planform(22, Planform(idx=10))
-        returnedplanform = golf.register_planform(
+            golf_cube.register_planform(22, Planform(idx=10))
+        returnedplanform = golf_cube.register_planform(
             "returnedplanform", Planform(idx=10), return_planform=True
         )
         assert returnedplanform.name == "returnedplanform"
 
-    def test_register_plan_legacy_method(self):
+    def test_register_plan_legacy_method(self, golf_cube):
         """This tests the shorthand named version."""
-        golf = DataCube(golf_path)
-        golf.register_plan("testplanform", Planform(idx=10))
-        assert golf.planforms is golf.planform_set
-        assert len(golf.planforms) == 1
-        assert "testplanform" in golf.planforms
+        golf_cube.register_plan("testplanform", Planform(idx=10))
+        assert golf_cube.planforms is golf_cube.planform_set
+        assert len(golf_cube.planforms) == 1
+        assert "testplanform" in golf_cube.planforms
 
-    def test_planforms_slice_op(self):
-        golf = DataCube(golf_path)
-        golf.register_planform("testplanform", Planform(idx=10))
-        assert "testplanform" in golf.planforms
-        slc = golf.planforms["testplanform"]
+    def test_planforms_slice_op(self, golf_cube):
+        golf_cube.register_planform("testplanform", Planform(idx=10))
+        assert "testplanform" in golf_cube.planforms
+        slc = golf_cube.planforms["testplanform"]
         assert issubclass(type(slc), BasePlanform)
 
-    def test_nostratigraphy_default(self):
-        golf = DataCube(golf_path)
-        assert golf._knows_stratigraphy is False
+    def test_nostratigraphy_default(self, golf_cube):
+        assert golf_cube._knows_stratigraphy is False
 
-    def test_nostratigraphy_default_attribute_derived_variable(self):
-        golf = DataCube(golf_path)
-        golf.register_section("testsection", StrikeSection(distance_idx=10))
-        assert golf._knows_stratigraphy is False
+    def test_nostratigraphy_default_attribute_derived_variable(self, golf_cube):
+        golf_cube.register_section("testsection", StrikeSection(distance_idx=10))
+        assert golf_cube._knows_stratigraphy is False
         with pytest.raises(NoStratigraphyError):
-            golf.sections["testsection"]["velocity"].strat.as_stratigraphy()
+            golf_cube.sections["testsection"]["velocity"].strat.as_stratigraphy()
 
-    def test_register_variable(self):
-        golf = DataCube(golf_path)
-        golf.register_variable("testvar", np.zeros(golf.shape))
-        assert "testvar" in golf.variables
-        assert np.all(golf["testvar"].shape == golf.shape)
+    def test_register_variable(self, golf_cube):
+        golf_cube.register_variable("testvar", np.zeros(golf_cube.shape))
+        assert "testvar" in golf_cube.variables
+        assert np.all(golf_cube["testvar"].shape == golf_cube.shape)
 
-    def test_register_variable_bad_inputs(self):
-        golf = DataCube(golf_path)
+    def test_register_variable_bad_inputs(self, golf_cube):
         with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("testvar", np.zeros((10, 10, 10)))
+            golf_cube.register_variable("testvar", np.zeros((10, 10, 10)))
         with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("testvar", np.zeros((10, 10)))
+            golf_cube.register_variable("testvar", np.zeros((10, 10)))
         with pytest.raises(TypeError, match=r"Input 'name' was not"):
-            golf.register_variable(33, "name")
+            golf_cube.register_variable(33, "name")
 
-    def test_fixeddatacube_deprecated_varset(self):
-        fixeddatacube = DataCube(golf_path)
+    def test_fixeddatacube_deprecated_varset(self, golf_cube):
         with pytest.raises(AttributeError, match=r"The `varset`"):
-            fixeddatacube.varset
+            golf_cube.varset
 
-    def test_fixeddatacube_init_data_path(self):
-        fixeddatacube = DataCube(golf_path)
-        assert fixeddatacube.data_path == golf_path
+    def test_fixeddatacube_init_data_path(self, golf_cube):
+        assert golf_cube.data_path == golf_path
 
-    def test_fixeddatacube_init_dataio(self):
-        fixeddatacube = DataCube(golf_path)
-        assert hasattr(fixeddatacube, "dataio")
+    def test_fixeddatacube_init_dataio(self, golf_cube):
+        assert hasattr(golf_cube, "dataio")
 
-    def test_fixeddatacube_init_variables(self):
-        fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.variables) is list
+    def test_fixeddatacube_init_variables(self, golf_cube):
+        assert type(golf_cube.variables) is list
 
-    def test_fixeddatacube_init_planform_set(self):
-        fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.plan_set) is dict
+    def test_fixeddatacube_init_planform_set(self, golf_cube):
+        assert type(golf_cube.plan_set) is dict
 
-    def test_fixeddatacube_init_plans(self):
-        fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.plans) is dict
-        assert fixeddatacube.plans is fixeddatacube.plan_set
-        assert len(fixeddatacube.plans) == 0
+    def test_fixeddatacube_init_plans(self, golf_cube):
+        assert type(golf_cube.plans) is dict
+        assert golf_cube.plans is golf_cube.plan_set
+        assert len(golf_cube.plans) == 0
 
-    def test_fixeddatacube_init_section_set(self):
-        fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.section_set) is dict
-        assert len(fixeddatacube.section_set) == 0
+    def test_fixeddatacube_init_section_set(self, golf_cube):
+        assert type(golf_cube.section_set) is dict
+        assert len(golf_cube.section_set) == 0
 
-    def test_fixeddatacube_init_sections(self):
-        fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.sections) is dict
-        assert fixeddatacube.sections is fixeddatacube.section_set
+    def test_fixeddatacube_init_sections(self, golf_cube):
+        assert type(golf_cube.sections) is dict
+        assert golf_cube.sections is golf_cube.section_set
 
-    def test_auxadata_present(self):
-        fixeddatacube = DataCube(golf_path)
-        assert fixeddatacube.aux is fixeddatacube._dataio.aux
+    def test_auxadata_present(self, golf_cube):
+        assert golf_cube.aux is golf_cube._dataio.aux
         with pytest.warns(DeprecationWarning, match=r"The `meta` property"):
-            fixeddatacube.meta
+            golf_cube.meta
 
-    def test_fixeddatacube_dim1_coords(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.dim1_coords.shape == (fdc_shape[1],)
+    def test_fixeddatacube_dim1_coords(self, golf_cube):
+        assert golf_cube.dim1_coords.shape == (golf_cube.shape[1],)
 
-    def test_fixeddatacube_dim2_coords(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.dim2_coords.shape == (fdc_shape[2],)
+    def test_fixeddatacube_dim2_coords(self, golf_cube):
+        assert golf_cube.dim2_coords.shape == (golf_cube.shape[2],)
 
-    def test_fixeddatacube_z(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.z.shape == (fdc_shape[0],)
-        assert np.all(fixeddatacube.z == fixeddatacube.t)
+    def test_fixeddatacube_z(self, golf_cube):
+        assert golf_cube.z.shape == (golf_cube.shape[0],)
+        assert np.all(golf_cube.z == golf_cube.t)
 
-    def test_fixeddatacube_Z(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.Z.shape == fdc_shape
-        assert np.all(fixeddatacube.Z == fixeddatacube.T)
+    def test_fixeddatacube_Z(self, golf_cube):
+        assert golf_cube.Z.shape == golf_cube.shape
+        assert np.all(golf_cube.Z == golf_cube.T)
 
-    def test_fixeddatacube_t(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.t.shape == (fdc_shape[0],)
+    def test_fixeddatacube_t(self, golf_cube):
+        assert golf_cube.t.shape == (golf_cube.shape[0],)
 
-    def test_fixeddatacube_T(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.T.shape == fdc_shape
+    def test_fixeddatacube_T(self, golf_cube):
+        assert golf_cube.T.shape == golf_cube.shape
 
-    def test_fixeddatacube_H(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.H == fdc_shape[0]
+    def test_fixeddatacube_H(self, golf_cube):
+        assert golf_cube.H == golf_cube.shape[0]
 
-    def test_fixeddatacube_L(self):
-        fixeddatacube = DataCube(golf_path)
-        fdc_shape = fixeddatacube.shape
-        assert fixeddatacube.L == fdc_shape[1]
+    def test_fixeddatacube_L(self, golf_cube):
+        assert golf_cube.L == golf_cube.shape[1]
 
-    def test_fixeddatacube_shape(self):
-        fixeddatacube = DataCube(golf_path)
-        assert isinstance(fixeddatacube.shape, tuple)
+    def test_fixeddatacube_shape(self, golf_cube):
+        assert isinstance(golf_cube.shape, tuple)
 
-    def test_section_no_stratigraphy(self):
-        fixeddatacube = DataCube(golf_path)
-        sc = StrikeSection(fixeddatacube, distance_idx=10)
+    def test_section_no_stratigraphy(self, golf_cube):
+        sc = StrikeSection(golf_cube, distance_idx=10)
         _ = sc["velocity"][:, 1]
         assert not hasattr(sc, "strat_attr")
         with pytest.raises(NoStratigraphyError):
@@ -276,80 +275,79 @@ class TestDataCubeNoStratigraphy:
         with pytest.raises(NoStratigraphyError):
             _ = sc["velocity"].strat.as_preserved()
 
-    def test_show_section_mocked_BaseSection_show(self):
-        golf = DataCube(golf_path)
-        golf.register_section("displaysection", StrikeSection(distance_idx=10))
-        golf.sections["displaysection"].show = mock.MagicMock()
-        mocked = golf.sections["displaysection"].show
+    def test_show_section_mocked_BaseSection_show(self, golf_cube):
+        golf_cube.register_section("displaysection", StrikeSection(distance_idx=10))
+        golf_cube.sections["displaysection"].show = mock.MagicMock()
+        mocked = golf_cube.sections["displaysection"].show
         # no arguments is an error
         with pytest.raises(TypeError, match=r".* missing 2 .*"):
-            golf.show_section()
+            golf_cube.show_section()
         # one argument is an error
         with pytest.raises(TypeError, match=r".* missing 1 .*"):
-            golf.show_section("displaysection")
+            golf_cube.show_section("displaysection")
         # three arguments is an error
         with pytest.raises(TypeError, match=r".* takes 3 .*"):
-            golf.show_section("one", "two", "three")
+            golf_cube.show_section("one", "two", "three")
         # two arguments passes to BaseSection.show()
-        golf.show_section("displaysection", "eta")
+        golf_cube.show_section("displaysection", "eta")
         assert mocked.call_count == 1
         # kwargs should be passed along to BaseSection.show
-        golf.show_section("displaysection", "eta", ax=100)
+        golf_cube.show_section("displaysection", "eta", ax=100)
         assert mocked.call_count == 2
         mocked.assert_called_with("eta", ax=100)
         # first arg must be a string
         with pytest.raises(TypeError, match=r"`name` was not .*"):
-            golf.show_section(1, "two")
+            golf_cube.show_section(1, "two")
 
-    def test_show_planform_mocked_Planform_show(self):
-        golf = DataCube(golf_path)
-        golf.register_planform("displayplan", Planform(idx=-1))
-        golf.planforms["displayplan"].show = mock.MagicMock()
-        mocked = golf.planforms["displayplan"].show
+    def test_show_planform_mocked_Planform_show(self, golf_cube):
+        golf_cube.register_planform("displayplan", Planform(idx=-1))
+        golf_cube.planforms["displayplan"].show = mock.MagicMock()
+        mocked = golf_cube.planforms["displayplan"].show
         # no arguments is an error
         with pytest.raises(TypeError, match=r".* missing 2 .*"):
-            golf.show_planform()
+            golf_cube.show_planform()
         # one argument is an error
         with pytest.raises(TypeError, match=r".* missing 1 .*"):
-            golf.show_planform("displayplan")
+            golf_cube.show_planform("displayplan")
         # three arguments is an error
         with pytest.raises(TypeError, match=r".* takes 3 .*"):
-            golf.show_planform("one", "two", "three")
+            golf_cube.show_planform("one", "two", "three")
         # two arguments passes to BaseSection.show()
-        golf.show_planform("displayplan", "eta")
+        golf_cube.show_planform("displayplan", "eta")
         assert mocked.call_count == 1
         # kwargs should be passed along to BaseSection.show
-        golf.show_planform("displayplan", "eta", ax=100)
+        golf_cube.show_planform("displayplan", "eta", ax=100)
         assert mocked.call_count == 2
         mocked.assert_called_with("eta", ax=100)
         # first arg must be a string
         with pytest.raises(TypeError, match=r"`name` was not .*"):
-            golf.show_planform(1, "two")
+            golf_cube.show_planform(1, "two")
 
-    def test_extent(self):
-        golf = DataCube(golf_path)
-        assert len(golf.extent) == 4
-        assert isinstance(golf.extent, list)
-        assert isinstance(golf.extent[0], float)
+    def test_extent(self, golf_cube):
+        assert len(golf_cube.extent) == 4
+        assert isinstance(golf_cube.extent, list)
+        assert isinstance(golf_cube.extent[0], float)
 
-    def test_extent_flipud(self):
-        golf = DataCube(golf_path)
-        assert len(golf.extent_flipud) == 4
-        assert isinstance(golf.extent_flipud, list)
-        assert isinstance(golf.extent_flipud[0], float)
+    def test_extent_flipud(self, golf_cube):
+        assert len(golf_cube.extent_flipud) == 4
+        assert isinstance(golf_cube.extent_flipud, list)
+        assert isinstance(golf_cube.extent_flipud[0], float)
 
     def test_access_groups_manually(self):
+        # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
         golf = DataCube(golf_path, auxdata="auxdata")
         assert np.all(golf.dataio.dataset["auxdata"]["H_SL"] == golf.aux["H_SL"])
 
-    def test_set_aux_data(self):
-        golf = DataCube(golf_path)
-        golf.set_aux("auxdata")
-        assert np.all(golf.dataio.dataset["auxdata"]["H_SL"] == golf.aux["H_SL"])
+    def test_set_aux_data(self, golf_cube):
+        golf_cube.set_aux("auxdata")
+        assert np.all(
+            golf_cube.dataio.dataset["auxdata"]["H_SL"] == golf_cube.aux["H_SL"]
+        )
 
 
 class TestDataCubeWithStratigraphy:
     def test_stratigraphy_from_eta(self):
+        # Two independent cubes: stratigraphy_from on one must not affect the other.
         golf0 = DataCube(golf_path)
         golf1 = DataCube(golf_path)
         golf0.stratigraphy_from("eta")
@@ -360,229 +358,176 @@ class TestDataCubeWithStratigraphy:
         golf = DataCube(golf_path, stratigraphy_from="eta")
         assert golf._knows_stratigraphy is True
 
-    def test_stratigraphy_from_default_noargument(self):
-        golf = DataCube(golf_path)
-        golf.stratigraphy_from()
-        assert golf._knows_stratigraphy is True
+    def test_stratigraphy_from_default_noargument(self, golf_cube):
+        golf_cube.stratigraphy_from()
+        assert golf_cube._knows_stratigraphy is True
 
     # test setting all the properties / attributes
 
-    def test_fixeddatacube_set_data_path(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_data_path(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.data_path = "/trying/to/change/path.nc"
+            golf_with_strat.data_path = "/trying/to/change/path.nc"
 
-    def test_fixeddatacube_set_dataio(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_dataio(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.dataio = 10  # io.NetCDF_IO(golf_path)
+            golf_with_strat.dataio = 10  # io.NetCDF_IO(golf_path)
 
-    def test_fixeddatacube_set_variables_list(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_variables_list(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.variables = ["is", "a", "list"]
+            golf_with_strat.variables = ["is", "a", "list"]
 
-    def test_fixeddatacube_set_variables_dict(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_variables_dict(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.variables = {"is": True, "a": True, "dict": True}
+            golf_with_strat.variables = {"is": True, "a": True, "dict": True}
 
-    def test_fixeddatacube_set_planform_set_list(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_planform_set_list(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.planform_set = ["is", "a", "list"]
+            golf_with_strat.planform_set = ["is", "a", "list"]
 
-    def test_fixeddatacube_set_planform_set_dict(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_planform_set_dict(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.planform_set = {"is": True, "a": True, "dict": True}
+            golf_with_strat.planform_set = {"is": True, "a": True, "dict": True}
 
-    def test_fixeddatacube_set_plans(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_plans(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.planforms = 10
+            golf_with_strat.planforms = 10
 
-    def test_fixeddatacube_set_section_set_list(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_section_set_list(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.section_set = ["is", "a", "list"]
+            golf_with_strat.section_set = ["is", "a", "list"]
 
-    def test_fixeddatacube_set_section_set_dict(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixeddatacube_set_section_set_dict(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.section_set = {"is": True, "a": True, "dict": True}
+            golf_with_strat.section_set = {"is": True, "a": True, "dict": True}
 
-    def test_fixedset_set_sections(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
+    def test_fixedset_set_sections(self, golf_with_strat):
         with pytest.raises(AttributeError):
-            fixeddatacube.sections = 10
+            golf_with_strat.sections = 10
 
-    def test_export_frozen_variable(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
-        frzn = fixeddatacube.export_frozen_variable("velocity")
+    def test_export_frozen_variable(self, golf_with_strat):
+        frzn = golf_with_strat.export_frozen_variable("velocity")
         assert frzn.ndim == 3
 
-    def test_section_with_stratigraphy(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
-        assert hasattr(fixeddatacube, "strat_attr")
-        sc = StrikeSection(fixeddatacube, distance_idx=10)
-        assert sc.strat_attr is fixeddatacube.strat_attr
+    def test_section_with_stratigraphy(self, golf_with_strat):
+        assert hasattr(golf_with_strat, "strat_attr")
+        sc = StrikeSection(golf_with_strat, distance_idx=10)
+        assert sc.strat_attr is golf_with_strat.strat_attr
         _take = sc["velocity"][:, 1]
-        assert _take.shape == (fixeddatacube.shape[0],)
+        assert _take.shape == (golf_with_strat.shape[0],)
         assert hasattr(sc, "strat_attr")
         _take2 = sc["velocity"].strat.as_preserved()
         assert _take2.shape == (
-            fixeddatacube.shape[0],
-            fixeddatacube.shape[2],
+            golf_with_strat.shape[0],
+            golf_with_strat.shape[2],
         )
 
-    def test_register_variable(self):
-        golf = DataCube(golf_path)
-        golf.stratigraphy_from("eta", dz=0.1)
-        golf.register_variable("testvar", np.zeros(golf.shape))
-        assert "testvar" in golf.variables
-        assert np.all(golf["testvar"].shape == golf.shape)
+    def test_register_variable(self, golf_with_strat):
+        golf_with_strat.register_variable("testvar", np.zeros(golf_with_strat.shape))
+        assert "testvar" in golf_with_strat.variables
+        assert np.all(golf_with_strat["testvar"].shape == golf_with_strat.shape)
 
 
 class TestStratigraphyCube:
-    def test_no_tT_StratigraphyCube(self):
-        # create a fixed cube for variable existing, type checks
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
+    def test_no_tT_StratigraphyCube(self, golf_strat_pair):
+        _, strat = golf_strat_pair
         with pytest.raises(AttributeError):
-            _ = fixedstratigraphycube.t
+            _ = strat.t
         with pytest.raises(AttributeError):
-            _ = fixedstratigraphycube.T
+            _ = strat.T
 
-    def test_export_frozen_variable(self):
-        # create a fixed cube for variable existing, type checks
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        frzn = fixedstratigraphycube.export_frozen_variable("time")
+    def test_export_frozen_variable(self, golf_strat_pair):
+        _, strat = golf_strat_pair
+        frzn = strat.export_frozen_variable("time")
         assert frzn.ndim == 3
 
-    def test_StratigraphyCube_deprecated_varset(self):
-        # create a fixed cube for variable existing, type checks
-        fixeddatacube = DataCube(golf_path)
+    def test_StratigraphyCube_deprecated_varset(self, golf_cube):
         # when creating from DataCube, varset should be inherited
-        StratigraphyCube.from_DataCube(fixeddatacube, dz=1)
+        StratigraphyCube.from_DataCube(golf_cube, dz=1)
         with pytest.raises(AttributeError, match=r"The `varset`"):
-            fixeddatacube.varset
+            golf_cube.varset
 
     def test_auxiliary_data(self):
-        fixeddatacube = DataCube(golf_path, auxdata="auxdata")
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        assert fixedstratigraphycube.aux is fixeddatacube.aux
+        # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
+        data = DataCube(golf_path, auxdata="auxdata")
+        strat = StratigraphyCube.from_DataCube(data, dz=0.1)
+        assert strat.aux is data.aux
 
     def test_access_groups_manually(self):
-        fixeddatacube = DataCube(golf_path, auxdata="auxdata")
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
+        # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
+        data = DataCube(golf_path, auxdata="auxdata")
+        strat = StratigraphyCube.from_DataCube(data, dz=0.1)
         assert np.all(
-            fixedstratigraphycube.dataio.dataset["auxdata"]["H_SL"]
-            == fixedstratigraphycube.aux["H_SL"]
+            strat.dataio.dataset["auxdata"]["H_SL"] == strat.aux["H_SL"]
         )
 
-    def test_set_aux_data(self):
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        fixedstratigraphycube.set_aux("auxdata")
+    def test_set_aux_data(self, golf_strat_pair):
+        _, strat = golf_strat_pair
+        strat.set_aux("auxdata")
         assert np.all(
-            fixedstratigraphycube.dataio.dataset["auxdata"]["H_SL"]
-            == fixedstratigraphycube.aux["H_SL"]
+            strat.dataio.dataset["auxdata"]["H_SL"] == strat.aux["H_SL"]
         )
 
-    def test_register_variable_self(self):
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        fixedstratigraphycube.register_variable(
-            "testvar", np.zeros(fixedstratigraphycube.shape)
-        )
-        assert "testvar" in fixedstratigraphycube.variables
-        assert "testvar" not in fixeddatacube.variables
-        assert np.all(
-            fixedstratigraphycube["testvar"].shape == fixedstratigraphycube.shape
-        )
+    def test_register_variable_self(self, golf_strat_pair):
+        data, strat = golf_strat_pair
+        strat.register_variable("testvar", np.zeros(strat.shape))
+        assert "testvar" in strat.variables
+        assert "testvar" not in data.variables
+        assert np.all(strat["testvar"].shape == strat.shape)
         with pytest.raises(AttributeError):
             # parent cannot access var registered because would be wrong shape
-            fixeddatacube["testvar"]
+            data["testvar"]
         with pytest.raises(ValueError):
             # try to register the wrong shape to the strat cube
-            fixedstratigraphycube.register_variable(
-                "testvar", np.zeros(fixeddatacube.shape)
-            )
+            strat.register_variable("testvar", np.zeros(data.shape))
 
-    def test_register_variable_parent(self):
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        fixeddatacube.register_variable("testvar", np.zeros(fixeddatacube.shape))
-        assert "testvar" in fixeddatacube.variables
-        assert "testvar" in fixedstratigraphycube.variables
+    def test_register_variable_parent(self, golf_strat_pair):
+        data, strat = golf_strat_pair
+        data.register_variable("testvar", np.zeros(data.shape))
+        assert "testvar" in data.variables
+        assert "testvar" in strat.variables
         # both can slice and both get "correct" shape
-        assert np.all(fixeddatacube["testvar"].shape == fixeddatacube.shape)
-        assert np.all(
-            fixedstratigraphycube["testvar"].shape == fixedstratigraphycube.shape
-        )
+        assert np.all(data["testvar"].shape == data.shape)
+        assert np.all(strat["testvar"].shape == strat.shape)
 
-    def test_register_variable_bad_inputs(self):
-        golf = DataCube(golf_path)
+    def test_register_variable_bad_inputs(self, golf_cube):
         with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("testvar", np.zeros((10, 10, 10)))
+            golf_cube.register_variable("testvar", np.zeros((10, 10, 10)))
         with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("testvar", np.zeros((10, 10)))
+            golf_cube.register_variable("testvar", np.zeros((10, 10)))
         with pytest.raises(TypeError, match=r"Input 'name' was not"):
-            golf.register_variable(33, "name")
+            golf_cube.register_variable(33, "name")
 
 
 class TestStratigraphyCubeSubsidence:
-    def test_subsidence_cube(self):
-        # create a cube with some uniform subsidence
-        datacube = DataCube(golf_path)
+    def test_subsidence_cube(self, golf_cube):
         subsstratcube = StratigraphyCube.from_DataCube(
-            datacube, dz=0.2, sigma_dist=0.005
+            golf_cube, dz=0.2, sigma_dist=0.005
         )
-        nosubs = StratigraphyCube.from_DataCube(datacube, dz=0.2)
+        nosubs = StratigraphyCube.from_DataCube(golf_cube, dz=0.2)
 
         assert subsstratcube.sigma_dist == 0.005
         assert nosubs.sigma_dist is None
         assert subsstratcube.sigma_dist != nosubs.sigma_dist
         assert nosubs.strata[0, -1, -1] == -2.0
         assert nosubs.strata[-1, -1, -1] == -2.0
-        _expected_0 = -2.0 - (subsstratcube.sigma_dist * (datacube.shape[0] - 1))
+        _expected_0 = -2.0 - (subsstratcube.sigma_dist * (golf_cube.shape[0] - 1))
         assert subsstratcube.strata[0, -1, -1] == pytest.approx(_expected_0)
         _expected_last = -2.0
         assert subsstratcube.strata[-1, -1, -1] == pytest.approx(_expected_last)
 
 
 class TestFrozenStratigraphyCube:
-    def test_types(self):
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        frozenstratigraphycube = fixedstratigraphycube.export_frozen_variable("time")
-        assert isinstance(frozenstratigraphycube, xr.core.dataarray.DataArray)
+    def test_types(self, golf_strat_pair):
+        _, strat = golf_strat_pair
+        frzn = strat.export_frozen_variable("time")
+        assert isinstance(frzn, xr.core.dataarray.DataArray)
 
-    def test_matches_underlying_data(self):
-        fixeddatacube = DataCube(golf_path)
-        fixedstratigraphycube = StratigraphyCube.from_DataCube(fixeddatacube, dz=0.1)
-        frozenstratigraphycube = fixedstratigraphycube.export_frozen_variable("time")
-        assert not (frozenstratigraphycube is fixedstratigraphycube)
-        frzn_log = frozenstratigraphycube.values[
-            ~np.isnan(frozenstratigraphycube.values)
-        ]
-        fixd_log = fixedstratigraphycube["time"].values[
-            ~np.isnan(fixedstratigraphycube["time"].values)
-        ]
+    def test_matches_underlying_data(self, golf_strat_pair):
+        _, strat = golf_strat_pair
+        frzn = strat.export_frozen_variable("time")
+        assert not (frzn is strat)
+        frzn_log = frzn.values[~np.isnan(frzn.values)]
+        fixd_log = strat["time"].values[~np.isnan(strat["time"].values)]
         assert frzn_log.shape == fixd_log.shape
         assert np.all(fixd_log == frzn_log)
 
@@ -598,51 +543,44 @@ class TestLegacyPyDeltaRCMCubes:
 
 
 class TestCubesFromDictionary:
-    def test_DataCube_one_dataset(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:, :, :]
+    def test_DataCube_one_dataset(self, golf_cube):
+        eta_data = golf_cube["eta"][:, :, :]
         dict_cube = DataCube({"eta": eta_data})
         assert isinstance(dict_cube["eta"], xr.core.dataarray.DataArray)
-        assert dict_cube.shape == fixeddatacube.shape
-        assert np.all(dict_cube["eta"] == fixeddatacube["eta"][:, :, :])
+        assert dict_cube.shape == golf_cube.shape
+        assert np.all(dict_cube["eta"] == golf_cube["eta"][:, :, :])
 
-    def test_DataCube_one_dataset_numpy(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = np.array(fixeddatacube["eta"][:, :, :])
+    def test_DataCube_one_dataset_numpy(self, golf_cube):
+        eta_data = np.array(golf_cube["eta"][:, :, :])
         dict_cube = DataCube({"eta": eta_data})
         # the return is always dataarray!
         assert isinstance(dict_cube["eta"], xr.core.dataarray.DataArray)
-        assert dict_cube.shape == fixeddatacube.shape
+        assert dict_cube.shape == golf_cube.shape
 
-    def test_DataCube_one_dataset_partial(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:30, :, :]
+    def test_DataCube_one_dataset_partial(self, golf_cube):
+        eta_data = golf_cube["eta"][:30, :, :]
         dict_cube = DataCube({"eta": eta_data})
-        assert np.all(dict_cube["eta"] == fixeddatacube["eta"][:30, :, :])
+        assert np.all(dict_cube["eta"] == golf_cube["eta"][:30, :, :])
 
-    def test_DataCube_two_dataset(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:, :, :]
-        vel_data = fixeddatacube["velocity"][:, :, :]
+    def test_DataCube_two_dataset(self, golf_cube):
+        eta_data = golf_cube["eta"][:, :, :]
+        vel_data = golf_cube["velocity"][:, :, :]
         dict_cube = DataCube({"eta": eta_data, "velocity": vel_data})
-        assert np.all(dict_cube["eta"] == fixeddatacube["eta"][:, :, :])
-        assert np.all(dict_cube["velocity"] == fixeddatacube["velocity"][:, :, :])
+        assert np.all(dict_cube["eta"] == golf_cube["eta"][:, :, :])
+        assert np.all(dict_cube["velocity"] == golf_cube["velocity"][:, :, :])
 
     @pytest.mark.xfail(NotImplementedError, reason="not implemented", strict=True)
-    def test_StratigraphyCube_from_etas(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:, :, :]
+    def test_StratigraphyCube_from_etas(self, golf_cube):
+        eta_data = golf_cube["eta"][:, :, :]
         _ = StratigraphyCube({"eta": eta_data})
 
     @pytest.mark.xfail(NotImplementedError, reason="not implemented", strict=True)
-    def test_StratigraphyCube_from_etas_numpy(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:, :, :]
+    def test_StratigraphyCube_from_etas_numpy(self, golf_cube):
+        eta_data = golf_cube["eta"][:, :, :]
         _ = StratigraphyCube({"eta": np.array(eta_data)})
 
-    def test_no_metadata_integrated(self):
-        fixeddatacube = DataCube(golf_path)
-        eta_data = fixeddatacube["eta"][:30, :, :]
+    def test_no_metadata_integrated(self, golf_cube):
+        eta_data = golf_cube["eta"][:30, :, :]
         dict_cube = DataCube({"eta": eta_data})
         assert dict_cube.aux is None
         with pytest.warns(DeprecationWarning):
@@ -847,59 +785,52 @@ class TestReadMetaFallbacks:
 
 
 class TestLandsatCube:
-    def test_init_cube_from_path_hdf5(self):
+    def test_init_cube_from_path_hdf5(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        hdfcube = DataCube(hdf_path)
-        assert hdfcube._data_path == hdf_path
-        assert hdfcube.dataio.io_type == "file"
-        assert hdfcube._planform_set == {}
-        assert hdfcube._section_set == {}
+        assert landsat_cube._data_path == hdf_path
+        assert landsat_cube.dataio.io_type == "file"
+        assert landsat_cube._planform_set == {}
+        assert landsat_cube._section_set == {}
 
-    def test_read_Blue_intomemory(self):
+    def test_read_Blue_intomemory(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
-        assert landsatcube._dataio._in_memory_data == {}
-        assert landsatcube.variables == ["Blue", "Green", "NIR", "Red"]
-        assert len(landsatcube.variables) == 4
+        assert landsat_cube._dataio._in_memory_data == {}
+        assert landsat_cube.variables == ["Blue", "Green", "NIR", "Red"]
+        assert len(landsat_cube.variables) == 4
 
-        landsatcube.read("Blue")
-        assert len(landsatcube.dataio._in_memory_data) == 1
+        landsat_cube.read("Blue")
+        assert len(landsat_cube.dataio._in_memory_data) == 1
 
-    def test_read_all_intomemory(self):
+    def test_read_all_intomemory(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
-        assert landsatcube.variables == ["Blue", "Green", "NIR", "Red"]
-        assert len(landsatcube.variables) == 4
+        assert landsat_cube.variables == ["Blue", "Green", "NIR", "Red"]
+        assert len(landsat_cube.variables) == 4
 
-        landsatcube.read(True)
-        assert len(landsatcube.dataio._in_memory_data) == 4
+        landsat_cube.read(True)
+        assert len(landsat_cube.dataio._in_memory_data) == 4
 
-    def test_read_list_intomemory(self):
+    def test_read_list_intomemory(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
-        assert landsatcube.variables == ["Blue", "Green", "NIR", "Red"]
-        assert len(landsatcube.variables) == 4
+        assert landsat_cube.variables == ["Blue", "Green", "NIR", "Red"]
+        assert len(landsat_cube.variables) == 4
 
-        landsatcube.read(["Blue", "Green"])
-        assert len(landsatcube.dataio._in_memory_data) == 2
+        landsat_cube.read(["Blue", "Green"])
+        assert len(landsat_cube.dataio._in_memory_data) == 2
 
-    def test_read_tuple_intomemory(self):
+    def test_read_tuple_intomemory(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
-        assert landsatcube.variables == ["Blue", "Green", "NIR", "Red"]
-        assert len(landsatcube.variables) == 4
+        assert landsat_cube.variables == ["Blue", "Green", "NIR", "Red"]
+        assert len(landsat_cube.variables) == 4
 
-        landsatcube.read(("Blue", "Green"))
-        assert len(landsatcube.dataio._in_memory_data) == 2
+        landsat_cube.read(("Blue", "Green"))
+        assert len(landsat_cube.dataio._in_memory_data) == 2
 
-    def test_read_invalid(self):
+    def test_read_invalid(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
         with pytest.raises(TypeError):
-            landsatcube.read(5)
+            landsat_cube.read(5)
 
-    def test_get_coords(self):
+    def test_get_coords(self, landsat_cube):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
-        landsatcube = DataCube(hdf_path)
-        assert landsatcube.coords == ["time", "x", "y"]
-        assert landsatcube._coords == ["time", "x", "y"]
+        assert landsat_cube.coords == ["time", "x", "y"]
+        assert landsat_cube._coords == ["time", "x", "y"]
