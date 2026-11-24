@@ -59,7 +59,109 @@ dists_flat = dists.flatten()
 in_idx = np.where(dists_flat <= 3000)[0]
 hcirc.flat[in_idx] = True
 
-# gol
+
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def golf_cube():
+    """DataCube from the golf dataset."""
+    return golf_sandsuet()
+
+
+@pytest.fixture(scope="module")
+def golf_origin(golf_cube):
+    """Origin point (physical coords) for the golf delta source."""
+    return (
+        np.array([golf_cube.aux["L0"].data, golf_cube.aux["CTR"].data])
+        * golf_cube.aux["dx"].data
+    )
+
+
+@pytest.fixture(scope="module")
+def land_mask_trimmed(golf_cube):
+    """LandMask for the final timestep, trimmed by L0; used by TestDeltaArea."""
+    lm = LandMask(
+        golf_cube["eta"][-1, :, :],
+        elevation_threshold=golf_cube.aux["H_SL"][-1],
+        elevation_offset=-0.5,
+    )
+    lm.trim_mask(length=golf_cube.aux["L0"].data + 1)
+    return lm
+
+
+@pytest.fixture(scope="module")
+def oap_trimmed(golf_cube):
+    """OpeningAnglePlanform built from a trimmed ElevationMask at t=-1."""
+    em = ElevationMask(golf_cube["eta"][-1, :, :], elevation_threshold=0)
+    em.trim_mask(value=1, length=3)
+    return OpeningAnglePlanform.from_mask(em)
+
+
+@pytest.fixture(scope="module")
+def land_mask_from_oap(oap_trimmed):
+    """LandMask derived from oap_trimmed."""
+    return LandMask.from_Planform(oap_trimmed)
+
+
+@pytest.fixture(scope="module")
+def shore_mask_from_oap(oap_trimmed):
+    """ShorelineMask derived from oap_trimmed."""
+    return ShorelineMask.from_Planform(oap_trimmed)
+
+
+@pytest.fixture(scope="module")
+def shore_mask_last(golf_cube):
+    """ShorelineMask for the final timestep, trimmed by 4."""
+    sm = ShorelineMask(golf_cube["eta"][-1, :, :], elevation_threshold=0)
+    sm.trim_mask(length=4)
+    return sm
+
+
+@pytest.fixture(scope="module")
+def shore_mask_first(golf_cube):
+    """ShorelineMask for the first timestep, trimmed by 4."""
+    sm = ShorelineMask(golf_cube["eta"][0, :, :], elevation_threshold=0)
+    sm.trim_mask(length=4)
+    return sm
+
+
+@pytest.fixture(scope="module")
+def shore_mask_offset(golf_cube):
+    """ShorelineMask with elevation_offset=-0.5 for the final timestep."""
+    return ShorelineMask(
+        golf_cube["eta"][-1, :, :], elevation_threshold=0, elevation_offset=-0.5
+    )
+
+
+@pytest.fixture(scope="module")
+def shore_mask_initial(golf_cube):
+    """ShorelineMask for the first timestep (no trim)."""
+    return ShorelineMask(golf_cube["eta"][0], elevation_threshold=0)
+
+
+@pytest.fixture(scope="module")
+def channel_mask_last(golf_cube):
+    """ChannelMask for the final timestep."""
+    return ChannelMask(
+        golf_cube["eta"][-1, :, :],
+        golf_cube["velocity"][-1, :, :],
+        elevation_threshold=0,
+        flow_threshold=0.3,
+    )
+
+
+@pytest.fixture(scope="module")
+def circular_section(golf_cube):
+    """CircularSection at radius_idx=40."""
+    return CircularSection(golf_cube, radius_idx=40)
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
 
 
 class TestPlanform:
@@ -182,8 +284,6 @@ class TestPlanform:
 class TestOpeningAnglePlanform:
     simple_ocean = 1 - simple_land
 
-    golfcube = golf_sandsuet()
-
     def test_allblack(self):
         with pytest.raises(ValueError, match=r"No pixels identified in below_mask.*"):
             _ = shaw_opening_angle_method(np.zeros((10, 10), dtype=int))
@@ -207,23 +307,23 @@ class TestOpeningAnglePlanform:
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Have not implemented pathway."
     )
-    def test_defaults_cube(self):
-        _ = OpeningAnglePlanform(self.golfcube, t=-1)
+    def test_defaults_cube(self, golf_cube):
+        _ = OpeningAnglePlanform(golf_cube, t=-1)
 
-    def test_defaults_static_from_elevation_data(self):
+    def test_defaults_static_from_elevation_data(self, golf_cube):
         oap = OpeningAnglePlanform.from_elevation_data(
-            self.golfcube["eta"][-1, :, :], elevation_threshold=0
+            golf_cube["eta"][-1, :, :], elevation_threshold=0
         )
         assert isinstance(oap.opening_angles, xr.core.dataarray.DataArray)
-        assert oap.opening_angles.shape == self.golfcube.shape[1:]
+        assert oap.opening_angles.shape == golf_cube.shape[1:]
         assert oap.below_mask.dtype == bool
 
-    def test_defaults_static_from_elevation_data_needs_threshold(self):
+    def test_defaults_static_from_elevation_data_needs_threshold(self, golf_cube):
         with pytest.raises(TypeError):
-            _ = OpeningAnglePlanform.from_elevation_data(self.golfcube["eta"][-1, :, :])
+            _ = OpeningAnglePlanform.from_elevation_data(golf_cube["eta"][-1, :, :])
 
-    def test_defaults_static_from_ElevationMask(self):
-        _em = ElevationMask(self.golfcube["eta"][-1, :, :], elevation_threshold=0)
+    def test_defaults_static_from_ElevationMask(self, golf_cube):
+        _em = ElevationMask(golf_cube["eta"][-1, :, :], elevation_threshold=0)
 
         oap = OpeningAnglePlanform.from_ElevationMask(_em)
 
@@ -231,25 +331,25 @@ class TestOpeningAnglePlanform:
         assert oap.opening_angles.shape == _em.shape
         assert oap.below_mask.dtype == bool
 
-    def test_defaults_static_from_elevation_data_kwargs_passed(self):
+    def test_defaults_static_from_elevation_data_kwargs_passed(self, golf_cube):
         oap_default = OpeningAnglePlanform.from_elevation_data(
-            self.golfcube["eta"][-1, :, :], elevation_threshold=0
+            golf_cube["eta"][-1, :, :], elevation_threshold=0
         )
 
         oap_diff = OpeningAnglePlanform.from_elevation_data(
-            self.golfcube["eta"][-1, :, :], elevation_threshold=0, numviews=10
+            golf_cube["eta"][-1, :, :], elevation_threshold=0, numviews=10
         )
 
         assert np.all(oap_diff.composite_array >= oap_default.composite_array)
 
-    def test_notcube_error(self):
+    def test_notcube_error(self, golf_cube):
         with pytest.raises(TypeError):
-            OpeningAnglePlanform(self.golfcube["eta"][-1, :, :].data)
+            OpeningAnglePlanform(golf_cube["eta"][-1, :, :].data)
 
     @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
-    def test_show_and_errors(self):
+    def test_show_and_errors(self, golf_cube):
         oap = OpeningAnglePlanform.from_elevation_data(
-            self.golfcube["eta"][-1, :, :], elevation_threshold=0
+            golf_cube["eta"][-1, :, :], elevation_threshold=0
         )
         oap._show = mock.MagicMock()  # mock the private
         # test with defaults
@@ -297,7 +397,6 @@ class TestOpeningAnglePlanform:
 
 class TestMorphologicalPlanform:
     simple_land = simple_land
-    golfcube = golf_sandsuet()
 
     def test_defaults_array_int(self):
         mpm = MorphologicalPlanform(self.simple_land.astype(int), 2)
@@ -327,9 +426,9 @@ class TestMorphologicalPlanform:
         with pytest.raises(TypeError):
             MorphologicalPlanform(self.simple_land.astype(int), "bad")
 
-    def test_defaults_static_from_elevation_data(self):
+    def test_defaults_static_from_elevation_data(self, golf_cube):
         mpm = MorphologicalPlanform.from_elevation_data(
-            self.golfcube["eta"][-1, :, :], elevation_threshold=0, max_disk=2
+            golf_cube["eta"][-1, :, :], elevation_threshold=0, max_disk=2
         )
         assert mpm.planform_type == "morphological method"
         assert mpm._mean_image.shape == (100, 200)
@@ -391,26 +490,17 @@ class TestShawOpeningAngleMethod:
 
 
 class TestDeltaArea:
-    golfcube = golf_sandsuet()
-
-    lm = LandMask(
-        golfcube["eta"][-1, :, :],
-        elevation_threshold=golfcube.aux["H_SL"][-1],
-        elevation_offset=-0.5,
-    )
-    lm.trim_mask(length=golfcube.aux["L0"].data + 1)
-
     def test_simple_case(self):
         land_area = compute_land_area(simple_land)
         assert land_area == 45
 
-    def test_golf_case(self):
-        land_area = compute_land_area(self.lm)
+    def test_golf_case(self, land_mask_trimmed):
+        land_area = compute_land_area(land_mask_trimmed)
         assert land_area / 1e6 == pytest.approx(14.5, abs=1)
 
-    def test_golf_array_case(self):
+    def test_golf_array_case(self, land_mask_trimmed):
         # calculation without dx
-        lm_array = np.copy(self.lm._mask.data)
+        lm_array = np.copy(land_mask_trimmed._mask.data)
         land_area = compute_land_area(lm_array)
         assert land_area == pytest.approx(14.5 * 1e6 / 50 / 50, abs=200)
 
@@ -428,14 +518,6 @@ class TestShorelineRoughness:
 
 
 class TestShorelineRoughnessArea:
-    golfcube = golf_sandsuet()
-
-    em = ElevationMask(golfcube["eta"][-1, :, :], elevation_threshold=0)
-    em.trim_mask(value=1, length=3)
-    OAP = OpeningAnglePlanform(~(em.mask))
-    lm = LandMask.from_Planform(OAP)
-    sm = ShorelineMask.from_Planform(OAP)
-
     def test_simple_case(self):
         simple_rgh = compute_shoreline_roughness_area(simple_shore, simple_land)
         exp_area = 45
@@ -454,85 +536,83 @@ class TestShorelineRoughnessArea:
         exp_rgh = exp_len / np.sqrt(exp_area)
         assert simple_rgh == pytest.approx(exp_rgh, abs=0.1)
 
-    def test_golf_defaults(self):
+    def test_golf_defaults(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(self.sm, self.lm)
+        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
         assert rgh_0 > 0
 
-    def test_golf_defaults_same_with_xarray(self):
+    def test_golf_defaults_same_with_xarray(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(self.sm, self.lm)
+        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
         # following line is an xarray as input
-        _xr = self.sm.mask
+        _xr = shore_mask_from_oap.mask
         assert isinstance(_xr, xr.core.dataarray.DataArray)
-        rgh_1 = compute_shoreline_roughness_area(_xr, self.lm)
+        rgh_1 = compute_shoreline_roughness_area(_xr, land_mask_from_oap)
         assert rgh_0 == rgh_1
 
-    def test_golf_calculate_length(self):
+    def test_golf_calculate_length(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(self.sm, self.lm)
+        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
         rgh_1 = compute_shoreline_roughness_area(
-            self.sm, self.lm, calculate_length=True, start=(0, 0)
+            shore_mask_from_oap, land_mask_from_oap, calculate_length=True, start=(0, 0)
         )
         # calculated length is expected to be longer, so roughness should be higher
         assert rgh_1 > rgh_0
 
-    def test_golf_ignore_return_line(self):
+    def test_golf_ignore_return_line(self, shore_mask_from_oap, land_mask_from_oap):
         # test that it ignores return_line arg
-        rgh_1 = compute_shoreline_roughness_area(self.sm, self.lm, return_line=False)
+        rgh_1 = compute_shoreline_roughness_area(
+            shore_mask_from_oap, land_mask_from_oap, return_line=False
+        )
         assert rgh_1 > 0
 
-    def test_golf_defaults_opposite(self):
+    def test_golf_defaults_opposite(
+        self, shore_mask_from_oap, land_mask_from_oap, golf_cube
+    ):
         # test that it is the same with opposite side origin
         rgh_2 = compute_shoreline_roughness_area(
-            self.sm, self.lm, origin=[0, self.golfcube.shape[1]]
+            shore_mask_from_oap, land_mask_from_oap, origin=[0, golf_cube.shape[1]]
         )
         assert rgh_2 > 0
 
-    def test_golf_zero_if_no_shoreline(self):
+    def test_golf_zero_if_no_shoreline(self, land_mask_from_oap):
         # this can pass and we get a zero, because
-        rgh = compute_shoreline_roughness_area(np.zeros((10, 10)), self.lm)
+        rgh = compute_shoreline_roughness_area(np.zeros((10, 10)), land_mask_from_oap)
         assert rgh == 0
 
-    def test_golf_warning_no_shoreline_if_calculate_True(self):
+    def test_golf_warning_no_shoreline_if_calculate_True(self, land_mask_from_oap):
         # check raises error
         # with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
         rgh = compute_shoreline_roughness_area(
-            np.zeros((10, 10)), self.lm, caclulate_length=True
+            np.zeros((10, 10)), land_mask_from_oap, caclulate_length=True
         )
         assert rgh == 0
 
-    def test_golf_fail_no_land(self):
+    def test_golf_fail_no_land(self, shore_mask_from_oap):
         # check raises error
         with pytest.warns(UserWarning, match=r"No land area identified.*"):
-            compute_shoreline_roughness_area(self.sm, np.zeros((10, 10)))
+            compute_shoreline_roughness_area(shore_mask_from_oap, np.zeros((10, 10)))
 
-    def test_compute_shoreline_roughness_area_asarray(self):
+    def test_compute_shoreline_roughness_area_asarray(
+        self, shore_mask_from_oap, land_mask_from_oap
+    ):
         # test it with default options
-        _smarr = np.copy(self.sm.mask)
-        _lmarr = np.copy(self.lm.mask)
+        _smarr = np.copy(shore_mask_from_oap.mask)
+        _lmarr = np.copy(land_mask_from_oap.mask)
         assert isinstance(_smarr, np.ndarray)
         assert isinstance(_lmarr, np.ndarray)
         rgh_3 = compute_shoreline_roughness_area(_smarr, _lmarr)
         assert rgh_3 > 0
 
-    def test_bad_types(self):
+    def test_bad_types(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
         with pytest.raises(TypeError):
-            _ = compute_shoreline_roughness_area(None, self.lm)
+            _ = compute_shoreline_roughness_area(None, land_mask_from_oap)
         with pytest.raises(TypeError):
-            _ = compute_shoreline_roughness_area(self.sm, None)
+            _ = compute_shoreline_roughness_area(shore_mask_from_oap, None)
 
 
 class TestShorelineRoughnessVariation:
-    golf = golf_sandsuet()
-
-    em = ElevationMask(golf["eta"][-1, :, :], elevation_threshold=0)
-    em.trim_mask(value=1, length=3)
-    OAP = OpeningAnglePlanform.from_mask(em)
-    lm = LandMask.from_Planform(OAP)
-    sm = ShorelineMask.from_Planform(OAP)
-
     super_simple_shore = np.zeros((5, 5))
     super_simple_shore[1, 1] = 1
     super_simple_shore[1, 0] = 1
@@ -545,15 +625,15 @@ class TestShorelineRoughnessVariation:
         exp_stddev = np.std(exp_distances)
         assert simple_rgh == pytest.approx(exp_stddev / exp_mean, rel=0.01)
 
-    def test_golf_defaults(self):
+    def test_golf_defaults(self, shore_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_coefvar(self.sm)
+        rgh_0 = compute_shoreline_roughness_coefvar(shore_mask_from_oap)
         assert rgh_0 > 0
 
-    def test_golf_defaults_opposite(self):
+    def test_golf_defaults_opposite(self, shore_mask_from_oap, golf_cube):
         # test that it is the same with opposite side origin
         rgh_2 = compute_shoreline_roughness_coefvar(
-            self.sm, origin=(0, self.golf.shape[1])
+            shore_mask_from_oap, origin=(0, golf_cube.shape[1])
         )
         assert rgh_2 > 0
 
@@ -562,9 +642,9 @@ class TestShorelineRoughnessVariation:
         with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
             compute_shoreline_roughness_coefvar(np.zeros((10, 10)))
 
-    def test_compute_shoreline_roughness_coefvar_asarray(self):
+    def test_compute_shoreline_roughness_coefvar_asarray(self, shore_mask_from_oap):
         # test it with default options
-        _smarr = np.copy(self.sm.mask)
+        _smarr = np.copy(shore_mask_from_oap.mask)
         assert isinstance(_smarr, np.ndarray)
         rgh_3 = compute_shoreline_roughness_coefvar(_smarr)
         assert rgh_3 > 0
@@ -576,18 +656,6 @@ class TestShorelineRoughnessVariation:
 
 
 class TestShorelineRoughnessRadius:
-    golf = golf_sandsuet()
-
-    em = ElevationMask(golf["eta"][-1, :, :], elevation_threshold=0)
-    em.trim_mask(value=1, length=3)
-    OAP = OpeningAnglePlanform.from_mask(em)
-    lm = LandMask.from_Planform(OAP)
-    sm = ShorelineMask.from_Planform(OAP)
-
-    golf_origin = (
-        np.array([golf.aux["L0"].data, golf.aux["CTR"].data]) * golf.aux["dx"].data
-    )
-
     super_simple_shore = np.zeros((5, 5))
     super_simple_shore[1, 1] = 1
     super_simple_shore[1, 0] = 1
@@ -600,41 +668,41 @@ class TestShorelineRoughnessRadius:
         exp_len = 3
         assert simple_rgh == pytest.approx(exp_len / exp_mean, rel=0.01)
 
-    def test_golf_defaults(self):
+    def test_golf_defaults(self, shore_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(self.sm)
+        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap)
         assert rgh_0 > 0
 
-    def test_golf_origin(self):
+    def test_golf_origin(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(self.sm, origin=self.golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
         assert rgh_0 > 0
         # check that it is actually doing something different when given the origin?
-        rgh_1 = compute_shoreline_roughness_radius(self.sm)
+        rgh_1 = compute_shoreline_roughness_radius(shore_mask_from_oap)
         assert rgh_0 != rgh_1
 
-    def test_golf_origin_same_with_xarray(self):
+    def test_golf_origin_same_with_xarray(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(self.sm, origin=self.golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
         # following line is an xarray as input
-        _xr = self.sm.mask
+        _xr = shore_mask_from_oap.mask
         assert isinstance(_xr, xr.core.dataarray.DataArray)
-        rgh_1 = compute_shoreline_roughness_radius(_xr, origin=self.golf_origin)
+        rgh_1 = compute_shoreline_roughness_radius(_xr, origin=golf_origin)
         assert rgh_0 == rgh_1
 
-    def test_golf_origin_calculate_length(self):
+    def test_golf_origin_calculate_length(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(self.sm, origin=self.golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
         rgh_1 = compute_shoreline_roughness_radius(
-            self.sm, calculate_length=True, start=(0, 0), origin=self.golf_origin
+            shore_mask_from_oap, calculate_length=True, start=(0, 0), origin=golf_origin
         )
         # calculated length is expected to be longer, so roughness should be higher
         assert rgh_1 > rgh_0
 
-    def test_golf_defaults_opposite(self):
+    def test_golf_defaults_opposite(self, shore_mask_from_oap, golf_cube):
         # test that it is the same with opposite side origin
         rgh_2 = compute_shoreline_roughness_radius(
-            self.sm, origin=(0, self.golf.shape[1])
+            shore_mask_from_oap, origin=(0, golf_cube.shape[1])
         )
         # assert rgh_2 == pytest.approx(self.rcm8_expected, abs=0.2)
         assert rgh_2 > 0
@@ -644,27 +712,21 @@ class TestShorelineRoughnessRadius:
         with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
             compute_shoreline_roughness_radius(np.zeros((10, 10)))
 
-    def test_compute_shoreline_roughness_coefvar_asarray(self):
+    def test_compute_shoreline_roughness_coefvar_asarray(self, shore_mask_from_oap):
         # test it with default options
-        _smarr = np.copy(self.sm.mask)
+        _smarr = np.copy(shore_mask_from_oap.mask)
         assert isinstance(_smarr, np.ndarray)
         rgh_3 = compute_shoreline_roughness_radius(_smarr)
         assert rgh_3 > 0
 
 
 class TestShorelineRoughnessOAM:
-    golf = golf_sandsuet()
-
-    em = ElevationMask(golf["eta"][-1, :, :], elevation_threshold=0)
-    em.trim_mask(value=1, length=3)
-    OAP = OpeningAnglePlanform.from_mask(em)
-
     simple_em = ElevationMask.from_array(simple_land)
     simple_OAP = OpeningAnglePlanform.from_mask(simple_em)
 
-    def test_OAP_golf(self):
-        sm45 = ShorelineMask.from_Planform(self.OAP, contour_threshold=45)
-        sm120 = ShorelineMask.from_Planform(self.OAP, contour_threshold=120)
+    def test_OAP_golf(self, oap_trimmed):
+        sm45 = ShorelineMask.from_Planform(oap_trimmed, contour_threshold=45)
+        sm120 = ShorelineMask.from_Planform(oap_trimmed, contour_threshold=120)
 
         roughness_oam = compute_shoreline_roughness_OAM(sm45, sm120)
 
@@ -692,9 +754,9 @@ class TestShorelineRoughnessOAM:
         rgh_1 = compute_shoreline_roughness_OAM(sm45_xr, sm120)
         assert rgh_1 == rgh_0
 
-    def test_OAP_golf_calculate_length(self):
-        sm45 = ShorelineMask.from_Planform(self.OAP, contour_threshold=45)
-        sm120 = ShorelineMask.from_Planform(self.OAP, contour_threshold=120)
+    def test_OAP_golf_calculate_length(self, oap_trimmed):
+        sm45 = ShorelineMask.from_Planform(oap_trimmed, contour_threshold=45)
+        sm120 = ShorelineMask.from_Planform(oap_trimmed, contour_threshold=120)
 
         roughness_oam = compute_shoreline_roughness_OAM(
             sm45, sm120, calculate_length=True
@@ -710,15 +772,6 @@ class TestShorelineRugosity:
 
 
 class TestShorelineLength:
-    golfcube = golf_sandsuet()
-
-    sm = ShorelineMask(golfcube["eta"][-1, :, :], elevation_threshold=0)
-    sm0 = ShorelineMask(golfcube["eta"][0, :, :], elevation_threshold=0)
-
-    _trim_length = 4
-    sm.trim_mask(length=_trim_length)
-    sm0.trim_mask(length=_trim_length)
-
     def test_simple_case(self):
         simple_len = compute_shoreline_length(simple_shore)
         exp_len = (7 * 1) + (2 * 1.41421356)
@@ -746,29 +799,25 @@ class TestShorelineLength:
         assert simple_len == pytest.approx(exp_len)
         assert np.all(simple_line == np.fliplr(simple_shore_array))
 
-    def test_golf_defaults(self):
+    def test_golf_defaults(self, shore_mask_last, golf_cube):
         # test that it is the same with opposite side origin
-        len_0 = compute_shoreline_length(self.sm)
+        len_0 = compute_shoreline_length(shore_mask_last)
         assert len_0 > 0
-        assert len_0 > self.golfcube.shape[1]
+        assert len_0 > golf_cube.shape[1]
 
-    def test_golf_defaults_opposite(self):
+    def test_golf_defaults_opposite(self, shore_mask_last, golf_cube):
         # test that it is the same with opposite side origin
-        len_0, line_0 = compute_shoreline_length(self.sm, return_line=True)
-        _o = [self.golfcube.shape[2], 0]
-        len_1, line_1 = compute_shoreline_length(self.sm, start=_o, return_line=True)
+        len_0, line_0 = compute_shoreline_length(shore_mask_last, return_line=True)
+        _o = [golf_cube.shape[2], 0]
+        len_1, line_1 = compute_shoreline_length(
+            shore_mask_last, start=_o, return_line=True
+        )
         assert len_0 == pytest.approx(
             len_1, (len_1 * 0.5)
         )  # within 5%, not great, not terrible
 
 
 class TestShorelineDistance:
-    golf = golf_sandsuet()
-
-    sm = ShorelineMask(
-        golf["eta"][-1, :, :], elevation_threshold=0, elevation_offset=-0.5
-    )
-
     def test_empty(self):
         _arr = np.zeros((10, 10))
         with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
@@ -792,21 +841,23 @@ class TestShorelineDistance:
         assert stddev00 == 0
         assert stddev05 == 0
 
-    def test_simple_case(self):
+    def test_simple_case(self, shore_mask_offset, golf_cube):
         mean, stddev = compute_shoreline_distance(
-            self.sm, origin=[self.golf.aux["CTR"].data, self.golf.aux["L0"].data]
+            shore_mask_offset,
+            origin=[golf_cube.aux["CTR"].data, golf_cube.aux["L0"].data],
         )
 
         assert mean > stddev
         assert stddev > 0
 
-    def test_golf_distances_depends_on_origin(self):
+    def test_golf_distances_depends_on_origin(self, shore_mask_offset, golf_cube):
         m, s = compute_shoreline_distance(
-            self.sm, origin=[self.golf.aux["CTR"].data, self.golf.aux["L0"].data]
+            shore_mask_offset,
+            origin=[golf_cube.aux["CTR"].data, golf_cube.aux["L0"].data],
         )
         m2, s2, dists = compute_shoreline_distance(
-            self.sm,
-            origin=[self.golf.aux["CTR"].data, self.golf.aux["L0"].data],
+            shore_mask_offset,
+            origin=[golf_cube.aux["CTR"].data, golf_cube.aux["L0"].data],
             return_distances=True,
         )
 
@@ -863,28 +914,22 @@ class TestDetermineEquallySpacedAzimuths:
 
 
 class TestComputeShorelineRadius:
-    golf = golf_sandsuet()
-    origin = np.array([golf.aux["L0"].data, golf.aux["CTR"].data]) * golf.aux["dx"].data
-
-    empty_shore_mask = ShorelineMask(golf["eta"][0], elevation_threshold=0)
-    shore_mask = ShorelineMask(golf["eta"][0], elevation_threshold=0)
-
-    def test_defaults_empty_domain(self):
+    def test_defaults_empty_domain(self, shore_mask_initial, golf_cube):
         # use initial "empty" domain, has strip of land that will get picked
         # up when origin at edge.
 
-        mean, std = compute_shoreline_radius(self.empty_shore_mask)
+        mean, std = compute_shoreline_radius(shore_mask_initial)
         assert mean == pytest.approx(
-            (self.golf.aux["L0"].data - 1) * self.golf.aux["dx"].data,
+            (golf_cube.aux["L0"].data - 1) * golf_cube.aux["dx"].data,
             abs=10,
         )
         # assert std == pytest.approx(0.0)
 
-    def test_defaults_empty_domain_actual_origin(self):
+    def test_defaults_empty_domain_actual_origin(self, shore_mask_initial, golf_origin):
         # use initial "empty" domain, has no land beyond L0, returns nans
         with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
             mean, std = compute_shoreline_radius(
-                self.empty_shore_mask, origin=self.origin
+                shore_mask_initial, origin=golf_origin
             )
         assert np.isnan(mean)
         assert np.isnan(std)
@@ -903,58 +948,55 @@ class TestComputeShorelineRadius:
 
 
 class TestComputeTopsetSlope:
-    golf = golf_sandsuet()
-    origin = np.array([golf.aux["L0"].data, golf.aux["CTR"].data]) * golf.aux["dx"].data
-
-    def test_compute_topset_slope_insufficient_count(self):
+    def test_compute_topset_slope_insufficient_count(self, golf_cube):
         """
         expects NaN for mean and std deviation because point threshold is very
         high; all calculated slopes will be NaN.
         """
         with pytest.warns(UserWarning, match=r"Insufficient elevation data.*"):
             mean, std = compute_topset_slope(
-                self.golf["eta"][-1, :, :], count_threshold=1e6
+                golf_cube["eta"][-1, :, :], count_threshold=1e6
             )
         assert np.isnan(mean)
         assert np.isnan(std)
 
-    def test_defaults_empty_domain(self):
+    def test_defaults_empty_domain(self, golf_cube):
         # use initial "empty" domain, has strip of land with negative slope
         #     but perfect (0 std)
-        mean, std = compute_topset_slope(self.golf["eta"][0, :, :])
+        mean, std = compute_topset_slope(golf_cube["eta"][0, :, :])
         assert mean < 0
         assert std == pytest.approx(0.0)
 
-    def test_defaults_empty_domain_actual_origin(self):
+    def test_defaults_empty_domain_actual_origin(self, golf_cube, golf_origin):
         # use initial "empty" domain, has strip of land with negative slope
         #     but perfect (0 std)
         with pytest.warns(UserWarning, match=r"Insufficient elevation data.*"):
             mean, std = compute_topset_slope(
-                self.golf["eta"][0, :, :], origin=self.origin
+                golf_cube["eta"][0, :, :], origin=golf_origin
             )
         assert np.isnan(mean)
         assert np.isnan(std)
 
-    def test_defaults_set_origin(self):
-        mean, std = compute_topset_slope(self.golf["eta"][-1, :, :], origin=self.origin)
+    def test_defaults_set_origin(self, golf_cube, golf_origin):
+        mean, std = compute_topset_slope(golf_cube["eta"][-1, :, :], origin=golf_origin)
         assert mean < 0
         assert std > 0
 
-    def test_defaults_set_elevation_threshold(self):
+    def test_defaults_set_elevation_threshold(self, golf_cube):
         mean, std = compute_topset_slope(
-            self.golf["eta"][-1, :, :], elevation_threshold=-1
+            golf_cube["eta"][-1, :, :], elevation_threshold=-1
         )
         assert mean < 0
         assert std > 0
 
-    def test_returned_lines(self):
+    def test_returned_lines(self, golf_cube, golf_origin):
         _, _, slopes = compute_topset_slope(
-            self.golf["eta"][-1, :, :], return_slopes=True, num=10, origin=self.origin
+            golf_cube["eta"][-1, :, :], return_slopes=True, num=10, origin=golf_origin
         )
         assert len(slopes) == 10
 
-    def test_as_deposit_slope(self):
-        deposit_thickness = self.golf["eta"][-1, :, :] - self.golf["eta"][0, :, :]
+    def test_as_deposit_slope(self, golf_cube):
+        deposit_thickness = golf_cube["eta"][-1, :, :] - golf_cube["eta"][0, :, :]
 
         mean, std = compute_topset_slope(deposit_thickness, elevation_threshold=-np.inf)
         assert mean < 0
@@ -981,16 +1023,6 @@ class TestComputeChannelWidth:
         (np.zeros(simple_cm.shape[1]), np.arange(simple_cm.shape[1]))
     ).astype(int)
 
-    golf = golf_sandsuet()
-
-    cm = ChannelMask(
-        golf["eta"][-1, :, :],
-        golf["velocity"][-1, :, :],
-        elevation_threshold=0,
-        flow_threshold=0.3,
-    )
-    sec = CircularSection(golf, radius_idx=40)
-
     def test_widths_simple(self):
         """Get mean and std from simple."""
         m, s = compute_channel_width(self.simple_cm, section=self.trace)
@@ -1008,26 +1040,26 @@ class TestComputeChannelWidth:
         assert s1 == s2
         assert len(w) == 4
 
-    def test_widths_example(self):
+    def test_widths_example(self, channel_mask_last, circular_section):
         """Get mean and std from example.
 
         This test does not actually test the computation, just that something
         valid is returned, i.e., the function takes the input.
         """
-        m, s = compute_channel_width(self.cm, section=self.sec)
+        m, s = compute_channel_width(channel_mask_last, section=circular_section)
         # check valid values returned
         assert m > 0
         assert s > 0
 
-    def test_bad_masktype(self):
+    def test_bad_masktype(self, circular_section):
         with pytest.raises(TypeError):
-            m, s = compute_channel_width(33, section=self.sec)
+            m, s = compute_channel_width(33, section=circular_section)
         with pytest.raises(TypeError):
-            m, s = compute_channel_width(True, section=self.sec)
+            m, s = compute_channel_width(True, section=circular_section)
 
-    def test_no_section_make_default(self):
+    def test_no_section_make_default(self, channel_mask_last):
         with pytest.raises(NotImplementedError):
-            m, s = compute_channel_width(self.cm)
+            m, s = compute_channel_width(channel_mask_last)
 
     def test_get_channel_starts_and_ends(self):
         _cs, _ce = _get_channel_starts_and_ends(self.simple_cm, self.trace)
@@ -1049,16 +1081,6 @@ class TestComputeChannelDepth:
     trace = np.column_stack(
         (np.zeros(simple_cm.shape[1]), np.arange(simple_cm.shape[1]))
     ).astype(int)
-
-    golf = golf_sandsuet()
-
-    cm = ChannelMask(
-        golf["eta"][-1, :, :],
-        golf["velocity"][-1, :, :],
-        elevation_threshold=0,
-        flow_threshold=0.3,
-    )
-    sec = CircularSection(golf, radius_idx=40)
 
     def test_depths_simple_thalweg(self):
         """Get mean and std from simple."""
@@ -1109,7 +1131,7 @@ class TestComputeChannelDepth:
         assert s1 == s2
         assert len(w) == 4
 
-    def test_depths_example_thalweg(self):
+    def test_depths_example_thalweg(self, channel_mask_last, circular_section, golf_cube):
         """Get mean and std from example.
 
         This test does not actually test the computation, just that something
@@ -1117,69 +1139,69 @@ class TestComputeChannelDepth:
         """
 
         m, s = compute_channel_depth(
-            self.cm, self.golf["depth"][-1, :, :], section=self.sec
+            channel_mask_last, golf_cube["depth"][-1, :, :], section=circular_section
         )
         assert m > 0
         assert s > 0
 
-    def test_bad_masktype(self):
+    def test_bad_masktype(self, circular_section, golf_cube):
         with pytest.raises(TypeError):
             m, s = compute_channel_depth(
-                33, self.golf["depth"][-1, :, :], section=self.sec
+                33, golf_cube["depth"][-1, :, :], section=circular_section
             )
         with pytest.raises(TypeError):
             m, s = compute_channel_depth(
-                True, self.golf["depth"][-1, :, :], section=self.sec
+                True, golf_cube["depth"][-1, :, :], section=circular_section
             )
 
-    def test_bad_depth_type_arg(self):
+    def test_bad_depth_type_arg(self, channel_mask_last, circular_section, golf_cube):
         with pytest.raises(ValueError):
             m, s = compute_channel_depth(
-                self.cm,
-                self.golf["depth"][-1, :, :],
+                channel_mask_last,
+                golf_cube["depth"][-1, :, :],
                 depth_type="nonsense",
-                section=self.sec,
+                section=circular_section,
             )
 
-    def test_no_section_make_default(self):
+    def test_no_section_make_default(self, channel_mask_last, golf_cube):
         with pytest.raises(NotImplementedError):
-            m, s = compute_channel_depth(self.cm, self.golf["depth"][-1, :, :])
+            m, s = compute_channel_depth(
+                channel_mask_last, golf_cube["depth"][-1, :, :]
+            )
 
 
 class TestComputeSurfaceDepositTime:
-    golfcube = golf_sandsuet()
-
-    def test_with_diff_indices(self):
+    def test_with_diff_indices(self, golf_cube):
         with pytest.raises(ValueError):
             # cannot be index 0
-            _ = compute_surface_deposit_time(self.golfcube, surface_idx=0)
-        sfc_date_1 = compute_surface_deposit_time(self.golfcube, surface_idx=1)
+            _ = compute_surface_deposit_time(golf_cube, surface_idx=0)
+        sfc_date_1 = compute_surface_deposit_time(golf_cube, surface_idx=1)
         assert np.all(sfc_date_1 == 0)
-        sfc_date_m1 = compute_surface_deposit_time(self.golfcube, surface_idx=-1)
+        sfc_date_m1 = compute_surface_deposit_time(golf_cube, surface_idx=-1)
         assert np.any(sfc_date_m1 > 0)
 
         # test that cannot be above idx
-        half_idx = self.golfcube.shape[0] // 2
+        half_idx = golf_cube.shape[0] // 2
         sfc_date_half = compute_surface_deposit_time(
-            self.golfcube, surface_idx=half_idx
+            golf_cube, surface_idx=half_idx
         )
         assert np.max(sfc_date_half) <= half_idx
-        assert np.max(sfc_date_m1) <= self.golfcube.shape[0]
+        assert np.max(sfc_date_m1) <= golf_cube.shape[0]
 
-    def test_with_diff_stasis_tol(self):
+    def test_with_diff_stasis_tol(self, golf_cube):
         with pytest.raises(ValueError):
             # cannot be tol 0
             _ = compute_surface_deposit_time(
-                self.golfcube, surface_idx=-1, stasis_tol=0
+                golf_cube, surface_idx=-1, stasis_tol=0
             )
         sfc_date_tol_000 = compute_surface_deposit_time(
-            self.golfcube, surface_idx=-1, stasis_tol=1e-16
+            golf_cube, surface_idx=-1, stasis_tol=1e-16
         )
         sfc_date_tol_001 = compute_surface_deposit_time(
-            self.golfcube, surface_idx=-1, stasis_tol=0.01
+            golf_cube, surface_idx=-1, stasis_tol=0.01
         )
         sfc_date_tol_010 = compute_surface_deposit_time(
-            self.golfcube, surface_idx=-1, stasis_tol=0.1
+            golf_cube, surface_idx=-1, stasis_tol=0.1
         )
         # time of deposition should always be older when threshold is greater
         assert np.all(sfc_date_tol_001 <= sfc_date_tol_000)
@@ -1187,14 +1209,12 @@ class TestComputeSurfaceDepositTime:
 
 
 class TestComputeSurfaceDepositAge:
-    golfcube = golf_sandsuet()
-
-    def test_idx_minus_date(self):
+    def test_idx_minus_date(self, golf_cube):
         with pytest.raises(ValueError):
             # cannot be index 0
-            _ = compute_surface_deposit_time(self.golfcube, surface_idx=0)
-        sfc_date_1 = compute_surface_deposit_age(self.golfcube, surface_idx=1)
+            _ = compute_surface_deposit_time(golf_cube, surface_idx=0)
+        sfc_date_1 = compute_surface_deposit_age(golf_cube, surface_idx=1)
         assert np.all(sfc_date_1 == 1)  # 1 - 0
-        sfc_date_m1 = compute_surface_deposit_time(self.golfcube, surface_idx=-1)
+        sfc_date_m1 = compute_surface_deposit_time(golf_cube, surface_idx=-1)
         # check that the idx wrapping functionality works
         assert np.all(sfc_date_m1 >= 0)

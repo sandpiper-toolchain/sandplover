@@ -15,6 +15,23 @@ golf_path = _get_golf_path()
 hdf_path = _get_landsat_path()
 
 
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def golf_io():
+    """Fresh NetCDFIO from the golf dataset."""
+    return NetCDFIO(golf_path)
+
+
+@pytest.fixture
+def hdf_io():
+    """Fresh NetCDFIO from the Landsat HDF5 dataset."""
+    return NetCDFIO(hdf_path)
+
+
 @pytest.fixture
 def empty_netcdf_file(tmp_path):
     """Create blank NetCDF4 file."""
@@ -33,36 +50,39 @@ def empty_txt_file(tmp_path):
     return p
 
 
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
 class TestNetCDFIO:
-    def test_netcdf_io_init(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert netcdf_io.io_type == "file"
-        assert netcdf_io._engine == "netcdf4"
-        assert len(netcdf_io._in_memory_variables) == 0
+    def test_netcdf_io_init(self, golf_io):
+        assert golf_io.io_type == "file"
+        assert golf_io._engine == "netcdf4"
+        assert len(golf_io._in_memory_variables) == 0
 
-    def test_netcdf_io_keys(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io.keys) > 3
+    def test_netcdf_io_keys(self, golf_io):
+        assert len(golf_io.keys) > 3
 
-    def test_netcdf_io_nomemory(self):
-        netcdf_io = NetCDFIO(golf_path)
-        dataset_size = sys.getsizeof(netcdf_io.dataset)
-        inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
+    def test_netcdf_io_nomemory(self, golf_io):
+        dataset_size = sys.getsizeof(golf_io.dataset)
+        inmemory_size = sys.getsizeof(golf_io._in_memory_variables)
 
         var = "velocity"
         # slice the dataset directly
-        velocity_arr = netcdf_io.dataset[var].data[:, 10, :]
+        velocity_arr = golf_io.dataset[var].data[:, 10, :]
         assert len(velocity_arr.shape) == 2
         assert type(velocity_arr) is np.ndarray
 
-        dataset_size_after = sys.getsizeof(netcdf_io.dataset)
-        inmemory_size_after = sys.getsizeof(netcdf_io._in_memory_variables)
+        dataset_size_after = sys.getsizeof(golf_io.dataset)
+        inmemory_size_after = sys.getsizeof(golf_io._in_memory_variables)
 
         assert dataset_size == dataset_size_after
         assert inmemory_size == inmemory_size_after
 
     @pytest.mark.xfail()
     def test_netcdf_io_intomemory_direct(self):
+        # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
         inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
@@ -82,6 +102,7 @@ class TestNetCDFIO:
 
     @pytest.mark.xfail()
     def test_netcdf_io_intomemory_read(self):
+        # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
         inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
@@ -100,21 +121,20 @@ class TestNetCDFIO:
         assert dataset_size == dataset_size_after
         assert inmemory_size < inmemory_size_after
 
-    def test_hdf5_io_init_without_engine(self):
-        netcdf_io = NetCDFIO(hdf_path)
-        assert netcdf_io.io_type == "file"
-        assert netcdf_io._engine == "h5netcdf"
-        assert len(netcdf_io._in_memory_variables) == 0
+    def test_hdf5_io_init_without_engine(self, hdf_io):
+        assert hdf_io.io_type == "file"
+        assert hdf_io._engine == "h5netcdf"
+        assert len(hdf_io._in_memory_variables) == 0
 
     def test_hdf5_io_init_with_engine(self):
+        # Needs explicit engine="h5netcdf"; cannot use the shared fixture.
         netcdf_io = NetCDFIO(hdf_path, engine="h5netcdf")
         assert netcdf_io.io_type == "file"
         assert netcdf_io._engine == "h5netcdf"
         assert len(netcdf_io._in_memory_variables) == 0
 
-    def test_hdf5_io_keys(self):
-        hdf5_io = NetCDFIO(hdf_path)
-        assert len(hdf5_io.keys) == 7
+    def test_hdf5_io_keys(self, hdf_io):
+        assert len(hdf_io.keys) == 7
 
     def test_nofile(self):
         with pytest.raises(FileNotFoundError):
@@ -131,32 +151,30 @@ class TestNetCDFIO:
             NetCDFIO(empty_txt_file)
 
     def test_readvar_intomemory(self):
+        # Needs auxdata_path="meta"; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, auxdata_path="meta")
         assert netcdf_io._in_memory_variables == {}
 
         netcdf_io.read("eta")
         assert ("eta" in netcdf_io._in_memory_variables) is True
 
-    def test_readvar_intomemory_error(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert netcdf_io._in_memory_variables == {}
+    def test_readvar_intomemory_error(self, golf_io):
+        assert golf_io._in_memory_variables == {}
 
         with pytest.raises(KeyError):
-            netcdf_io.read("nonexistant")
+            golf_io.read("nonexistant")
 
-    def test_netcdf_no_metadata(self):
+    def test_netcdf_no_metadata(self, golf_io):
         # works fine, because there is no `connect` call in io init
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io._in_memory_variables) == 0
+        assert len(golf_io._in_memory_variables) == 0
 
-    def test_register_variable(self):
+    def test_register_variable(self, golf_io):
         # this private method assumes shape already validated by cube, so we
         # just verify here that the method is callable
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io._in_memory_variables) == 0
-        netcdf_io._register_variable("test", np.zeros((100, 100)))
-        assert len(netcdf_io._in_memory_variables) == 1
-        assert "test" in netcdf_io.known_variables
+        assert len(golf_io._in_memory_variables) == 0
+        golf_io._register_variable("test", np.zeros((100, 100)))
+        assert len(golf_io._in_memory_variables) == 1
+        assert "test" in golf_io.known_variables
 
 
 class TestDictionaryIO:
