@@ -3428,9 +3428,11 @@ def compute_channel_slope(
     compute_channel_depth : Channel depth along a section.
     """
     ch_arr = np.asarray(
-        channelmask.mask.values
-        if hasattr(channelmask, "mask")
-        else (channelmask.values if hasattr(channelmask, "values") else channelmask),
+        (
+            channelmask.mask.values
+            if hasattr(channelmask, "mask")
+            else (channelmask.values if hasattr(channelmask, "values") else channelmask)
+        ),
         dtype=bool,
     )
     eta_arr = np.asarray(
@@ -3442,18 +3444,24 @@ def compute_channel_slope(
         dtype=float,
     )
     shore_arr = np.asarray(
-        shorelinemask.mask.values
-        if hasattr(shorelinemask, "mask")
-        else (
-            shorelinemask.values if hasattr(shorelinemask, "values") else shorelinemask
+        (
+            shorelinemask.mask.values
+            if hasattr(shorelinemask, "mask")
+            else (
+                shorelinemask.values
+                if hasattr(shorelinemask, "values")
+                else shorelinemask
+            )
         ),
         dtype=bool,
     )
     if landmask is not None:
         land_arr = np.asarray(
-            landmask.mask.values
-            if hasattr(landmask, "mask")
-            else (landmask.values if hasattr(landmask, "values") else landmask),
+            (
+                landmask.mask.values
+                if hasattr(landmask, "mask")
+                else (landmask.values if hasattr(landmask, "values") else landmask)
+            ),
             dtype=bool,
         )
     else:
