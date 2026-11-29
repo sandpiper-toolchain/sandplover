@@ -8,9 +8,7 @@ from sandplover.cube import DataCube
 from sandplover.cube import StratigraphyCube
 from sandplover.plan import BasePlanform
 from sandplover.plan import Planform
-from sandplover.plot import VariableSet
 from sandplover.sample_data.sample_data import _get_aeolian_path
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.sample_data.sample_data import _get_golf_sandsuet_path
 from sandplover.sample_data.sample_data import _get_landsat_path
 from sandplover.sample_data.sample_data import _get_rcm8_path
@@ -30,21 +28,21 @@ class TestDataCubeInitializationArguments:
     def test_initializing_without_argument_nc(self, mock_netcdfio):
         # cube = DataCube(tdb12_path)
         # assert cube.aux is None
-        ## NO SAMPLE DATA AVAILABLE TO TEST
+        # NO SAMPLE DATA AVAILABLE TO TEST
         pass
 
     def test_initializing_without_argument_warns_autodetect(self, mock_netcdfio):
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError, match="Could not infer 3-D dimensions"):
             # the functions following instantiation will error out, so just
             # check that argument was passed to io
-            golf = DataCube(golf_path)
+            DataCube(golf_path)
         mock_netcdfio.assert_called_once_with(data_path=mock.ANY, auxdata_path=None)
 
     def test_initializing_with_argument(self, mock_netcdfio):
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError, match="Could not infer 3-D dimensions"):
             # the functions following instantiation will error out, so just
             # check that argument was passed to io
-            golf = DataCube(golf_path, auxdata="meta")
+            DataCube(golf_path, auxdata="meta")
         mock_netcdfio.assert_called_once_with(data_path=mock.ANY, auxdata_path="meta")
 
 
@@ -56,7 +54,6 @@ class TestDataCubeNoStratigraphy:
         assert golf.dataio.io_type == "file"
         assert golf._planform_set == {}
         assert golf._section_set == {}
-        assert type(golf.varset) is VariableSet
 
     def test_error_init_empty_cube(self):
         with pytest.raises(TypeError):
@@ -74,21 +71,21 @@ class TestDataCubeNoStratigraphy:
         with pytest.raises(TypeError):
             _ = DataCube(9)
 
-    def test_init_with_shared_varset_prior(self):
-        shared_varset = VariableSet()
-        golf1 = DataCube(golf_path, varset=shared_varset)
-        golf2 = DataCube(golf_path, varset=shared_varset)
-        assert type(golf1.varset) is VariableSet
-        assert type(golf2.varset) is VariableSet
-        assert golf1.varset is shared_varset
-        assert golf1.varset is golf2.varset
-
-    def test_init_with_shared_varset_from_first(self):
+    def test_stratigraphy_from_eta(self):
+        golf0 = DataCube(golf_path)
         golf1 = DataCube(golf_path)
-        golf2 = DataCube(golf_path, varset=golf1.varset)
-        assert type(golf1.varset) is VariableSet
-        assert type(golf2.varset) is VariableSet
-        assert golf1.varset is golf2.varset
+        golf0.stratigraphy_from("eta")
+        assert golf0._knows_stratigraphy is True
+        assert golf1._knows_stratigraphy is False
+
+    def test_init_cube_stratigraphy_argument(self):
+        golf = DataCube(golf_path, stratigraphy_from="eta")
+        assert golf._knows_stratigraphy is True
+
+    def test_stratigraphy_from_default_noargument(self):
+        golf = DataCube(golf_path)
+        golf.stratigraphy_from()
+        assert golf._knows_stratigraphy is True
 
     def test_slice_op(self):
         golf = DataCube(golf_path)
@@ -167,18 +164,11 @@ class TestDataCubeNoStratigraphy:
 
     def test_register_variable(self):
         golf = DataCube(golf_path)
-        # as numpy array
         golf.register_variable("testvar", np.zeros(golf.shape))
         assert "testvar" in golf.variables
         assert np.all(golf["testvar"].shape == golf.shape)
-        # as xarray
-        da0 = golf["eta"]
-        golf.register_variable("testvar2", da0)
-        assert "testvar2" in golf.variables
-        assert np.all(golf["testvar2"].shape == golf.shape)
 
     def test_register_variable_bad_inputs(self):
-        # mismatched inputs and numpy array
         golf = DataCube(golf_path)
         with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
             golf.register_variable("testvar", np.zeros((10, 10, 10)))
@@ -187,21 +177,10 @@ class TestDataCubeNoStratigraphy:
         with pytest.raises(TypeError, match=r"Input 'name' was not"):
             golf.register_variable(33, "name")
 
-        # mismatched dimensions xarray
-        da0 = golf["eta"]
-        da_size = da0.pad({list(da0.dims)[0]: (0, 1)})
-        da_name = da0.rename({list(da0.dims)[0]: "invalid_dim"})
-        da_order = da0.transpose(*reversed(da0.dims))
-        with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("da_size", da_size)
-        with pytest.raises(ValueError, match=r"Dimension mismatch:"):
-            golf.register_variable("da_size", da_name)
-        with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf.register_variable("da_size", da_order)
-
-    def test_fixeddatacube_init_varset(self):
+    def test_fixeddatacube_deprecated_varset(self):
         fixeddatacube = DataCube(golf_path)
-        assert type(fixeddatacube.varset) is VariableSet
+        with pytest.raises(AttributeError, match=r"The `varset`"):
+            fixeddatacube.varset
 
     def test_fixeddatacube_init_data_path(self):
         fixeddatacube = DataCube(golf_path)
@@ -387,24 +366,6 @@ class TestDataCubeWithStratigraphy:
         assert golf._knows_stratigraphy is True
 
     # test setting all the properties / attributes
-    def test_fixeddatacube_set_varset(self):
-        # create a fixed cube for variable existing, type checks
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from(
-            "eta", dz=0.1
-        )  # compute stratigraphy for the cube
-
-        new_varset = VariableSet()
-        fixeddatacube.varset = new_varset
-        assert hasattr(fixeddatacube, "varset")
-        assert type(fixeddatacube.varset) is VariableSet
-        assert fixeddatacube.varset is new_varset
-
-    def test_fixeddatacube_set_varset_bad_type(self):
-        fixeddatacube = DataCube(golf_path)
-        fixeddatacube.stratigraphy_from("eta", dz=0.1)
-        with pytest.raises(TypeError):
-            fixeddatacube.varset = np.zeros(10)
 
     def test_fixeddatacube_set_data_path(self):
         fixeddatacube = DataCube(golf_path)
@@ -512,12 +473,13 @@ class TestStratigraphyCube:
         frzn = fixedstratigraphycube.export_frozen_variable("time")
         assert frzn.ndim == 3
 
-    def test_StratigraphyCube_inherit_varset(self):
+    def test_StratigraphyCube_deprecated_varset(self):
         # create a fixed cube for variable existing, type checks
         fixeddatacube = DataCube(golf_path)
         # when creating from DataCube, varset should be inherited
-        tempsc = StratigraphyCube.from_DataCube(fixeddatacube, dz=1)
-        assert tempsc.varset is fixeddatacube.varset
+        StratigraphyCube.from_DataCube(fixeddatacube, dz=1)
+        with pytest.raises(AttributeError, match=r"The `varset`"):
+            fixeddatacube.varset
 
     def test_auxiliary_data(self):
         fixeddatacube = DataCube(golf_path, auxdata="auxdata")
@@ -719,7 +681,8 @@ class TestCubesFromDictionary:
 
 class TestReadMetaFallbacks:
     class FakeIO:
-        """Very small IO stub exposing only what _read_coords_dims_variables_from_dataio uses."""
+        """Very small IO stub exposing only what
+        _read_coords_dims_variables_from_dataio uses."""
 
         def __init__(
             self,
@@ -891,7 +854,6 @@ class TestLandsatCube:
         assert hdfcube.dataio.io_type == "file"
         assert hdfcube._planform_set == {}
         assert hdfcube._section_set == {}
-        assert type(hdfcube.varset) is VariableSet
 
     def test_read_Blue_intomemory(self):
         # with pytest.warns(UserWarning, match=r"Group with.*"):
