@@ -33,70 +33,34 @@ class TestNoStratigraphyError:
 
 
 class TestLineToCells:
-    def test_flat_inputs(self):
-        x0, y0, x1, y1 = 10, 40, 50, 40
+    @pytest.mark.parametrize(
+        "x0,y0,x1,y1,expected_len,check_endpoints",
+        [
+            (10, 40, 50, 40, 41, False),  # flat inputs
+            (40, 10, 40, 70, 61, False),  # vert inputs
+            (10, 10, 60, 92, 83, True),   # quadrantI_angle_inputs
+            (80, 20, 40, 50, 41, True),   # quadrantII_angle_inputs
+            (80, 70, 40, 40, 41, True),   # quadrantIII_angle_inputs
+            (10, 80, 60, 30, 51, True),   # quadrantIV_angle_inputs
+        ],
+    )
+    def test_line_to_cells_input_format_equivalence(
+        self, x0, y0, x1, y1, expected_len, check_endpoints
+    ):
+        """Test that line_to_cells accepts multiple input formats and validates endpoints."""
         ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
         ret2 = line_to_cells((x0, y0), (x1, y1))
         ret3 = line_to_cells(x0, y0, x1, y1)
         ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
-        assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 41
 
-    def test_vert_inputs(self):
-        x0, y0, x1, y1 = 40, 10, 40, 70
-        ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
-        ret2 = line_to_cells((x0, y0), (x1, y1))
-        ret3 = line_to_cells(x0, y0, x1, y1)
-        ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
+        # All input formats should produce identical results
         assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 61
+        assert ret1.shape[1] == expected_len
 
-    def test_quadrantI_angle_inputs(self):
-        x0, y0, x1, y1 = 10, 10, 60, 92
-        ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
-        ret2 = line_to_cells((x0, y0), (x1, y1))
-        ret3 = line_to_cells(x0, y0, x1, y1)
-        ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
-        assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 83
-        # check line is sorted correctly: p0 --> p1
-        assert np.all(ret1[:, 0] == np.array([x0, y0]))
-        assert np.all(ret1[:, -1] == np.array([x1, y1]))
-
-    def test_quadrantII_angle_inputs(self):
-        x0, y0, x1, y1 = 80, 20, 40, 50
-        ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
-        ret2 = line_to_cells((x0, y0), (x1, y1))
-        ret3 = line_to_cells(x0, y0, x1, y1)
-        ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
-        assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 41
-        # check line is sorted correctly: p0 --> p1
-        assert np.all(ret1[:, 0] == np.array([x0, y0]))
-        assert np.all(ret1[:, -1] == np.array([x1, y1]))
-
-    def test_quadrantIII_angle_inputs(self):
-        x0, y0, x1, y1 = 80, 70, 40, 40
-        ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
-        ret2 = line_to_cells((x0, y0), (x1, y1))
-        ret3 = line_to_cells(x0, y0, x1, y1)
-        ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
-        assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 41
-        # check line is sorted correctly: p0 --> p1
-        assert np.all(ret1[:, 0] == np.array([x0, y0]))
-        assert np.all(ret1[:, -1] == np.array([x1, y1]))
-
-    def test_quadrantIV_angle_inputs(self):
-        x0, y0, x1, y1 = 10, 80, 60, 30
-        ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
-        ret2 = line_to_cells((x0, y0), (x1, y1))
-        ret3 = line_to_cells(x0, y0, x1, y1)
-        ret1, ret2, ret3 = np.vstack(ret1), np.vstack(ret2), np.vstack(ret3)
-        assert np.all(ret1 == ret2) and np.all(ret1 == ret3)
-        assert ret1.shape[1] == 51
-        assert np.all(ret1[:, 0] == np.array([x0, y0]))
-        assert np.all(ret1[:, -1] == np.array([x1, y1]))
+        # For angled lines, check that endpoints are preserved
+        if check_endpoints:
+            assert np.all(ret1[:, 0] == np.array([x0, y0]))
+            assert np.all(ret1[:, -1] == np.array([x1, y1]))
 
     def test_bad_inputs(self):
         x0, y0, x1, y1 = 10, 10, 60, 92
@@ -106,40 +70,34 @@ class TestLineToCells:
             _ = line_to_cells(np.array([[x0, y0], [x1, y1], [x0, y1]]))
 
 
-chmap = np.zeros((5, 4, 4))
-# define time = 0
-chmap[0, :, 1] = 1
-# every time step one cell of the channel will migrate one pixel to the right
-for i in range(1, 5):
-    chmap[i, :, :] = chmap[i - 1, :, :].copy()
-    chmap[i, -1 * i, 1] = 0
-    chmap[i, -1 * i, 2] = 1
-# define the fluvial surface - entire 4x4 area
-fsurf = np.ones((4, 4))
-# define the index corresponding to the basemap at time 0
-basevalue = [0]
-# define the size of the time window to use
-time_window = 5
-
-
-def test_linear_fit():
-    """Test linear curve fitting."""
-    ch_abandon = calculate_channel_abandonment(
-        chmap, basevalues_idx=basevalue, window_idx=time_window
+@pytest.fixture
+def ch_abandon_data():
+    """Fixture for channel abandonment data used in curve fitting tests."""
+    chmap = np.zeros((5, 4, 4))
+    # define time = 0
+    chmap[0, :, 1] = 1
+    # every time step one cell of the channel will migrate one pixel to the right
+    for i in range(1, 5):
+        chmap[i, :, :] = chmap[i - 1, :, :].copy()
+        chmap[i, -1 * i, 1] = 0
+        chmap[i, -1 * i, 2] = 1
+    return calculate_channel_abandonment(
+        chmap, basevalues_idx=[0], window_idx=5
     )
-    yfit, popts, cov, err = curve_fit(ch_abandon, fit="linear")
+
+
+def test_linear_fit(ch_abandon_data):
+    """Test linear curve fitting."""
+    yfit, popts, cov, err = curve_fit(ch_abandon_data, fit="linear")
     assert yfit == pytest.approx([0.0, 0.25, 0.5, 0.75, 1.0])
     assert popts == pytest.approx([0.25, 0.0])
     assert cov.shape == (2, 2) and cov == pytest.approx(0.0)
     assert err == pytest.approx([0.0, 0.0])
 
 
-def test_harmonic_fit():
+def test_harmonic_fit(ch_abandon_data):
     """Test harmonic curve fitting."""
-    ch_abandon = calculate_channel_abandonment(
-        chmap, basevalues_idx=basevalue, window_idx=time_window
-    )
-    yfit, popts, cov, err = curve_fit(ch_abandon, fit="harmonic")
+    yfit, popts, cov, err = curve_fit(ch_abandon_data, fit="harmonic")
     assert pytest.approx(yfit) == np.array(
         [-0.25986438, 0.41294455, 0.11505591, 0.06683947, 0.04710091]
     )
@@ -150,13 +108,10 @@ def test_harmonic_fit():
     assert pytest.approx(err) == np.array([0.71187364, 2.08622489])
 
 
-def test_invalid_fit():
+def test_invalid_fit(ch_abandon_data):
     """Test invalid fit parameter."""
-    ch_abandon = calculate_channel_abandonment(
-        chmap, basevalues_idx=basevalue, window_idx=time_window
-    )
     with pytest.raises(ValueError):
-        curve_fit(ch_abandon, fit="invalid")
+        curve_fit(ch_abandon_data, fit="invalid")
 
 
 def test_exponential_fit():
@@ -177,72 +132,39 @@ def test_exponential_fit():
     assert pytest.approx(err) == np.array([0.29009757, 0.77392321, 0.11523053])
 
 
-def test_format_number_float():
-    _val = float(5.2)
-    _fnum = format_number(_val)
-    assert _fnum == "10"
-
-    _val = float(50.2)
-    _fnum = format_number(_val)
-    assert _fnum == "50"
-
-    _val = float(15.0)
-    _fnum = format_number(_val)
-    assert _fnum == "20"
-
-
-def test_format_number_int():
-    _val = int(5)
-    _fnum = format_number(_val)
-    assert _fnum == "0"
-
-    _val = int(6)
-    _fnum = format_number(_val)
-    assert _fnum == "10"
-
-    _val = int(52)
-    _fnum = format_number(_val)
-    assert _fnum == "50"
-
-    _val = int(15)
-    _fnum = format_number(_val)
-    assert _fnum == "20"
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (float(5.2), "10"),
+        (float(50.2), "50"),
+        (float(15.0), "20"),
+        (int(5), "0"),
+        (int(6), "10"),
+        (int(52), "50"),
+        (int(15), "20"),
+    ],
+)
+def test_format_number(value, expected):
+    _fnum = format_number(value)
+    assert _fnum == expected
 
 
-def test_format_table_float():
-    _val = float(5.2)
-    _fnum = format_table(_val)
-    assert _fnum == "5.2"
-
-    _val = float(50.2)
-    _fnum = format_table(_val)
-    assert _fnum == "50.2"
-
-    _val = float(15.0)
-    _fnum = format_table(_val)
-    assert _fnum == "15.0"
-
-    _val = float(15.03689)
-    _fnum = format_table(_val)
-    assert _fnum == "15.0"
-
-    _val = float(15.0689)
-    _fnum = format_table(_val)
-    assert _fnum == "15.1"
-
-
-def test_format_table_int():
-    _val = int(5)
-    _fnum = format_table(_val)
-    assert _fnum == "5"
-
-    _val = int(5.8)
-    _fnum = format_table(_val)
-    assert _fnum == "5"
-
-    _val = int(5.2)
-    _fnum = format_table(_val)
-    assert _fnum == "5"
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (float(5.2), "5.2"),
+        (float(50.2), "50.2"),
+        (float(15.0), "15.0"),
+        (float(15.03689), "15.0"),
+        (float(15.0689), "15.1"),
+        (int(5), "5"),
+        (int(5.8), "5"),
+        (int(5.2), "5"),
+    ],
+)
+def test_format_table(value, expected):
+    _fnum = format_table(value)
+    assert _fnum == expected
 
 
 @pytest.mark.xfail(raises=ImportError, reason="pyDeltaRCM is not a required dependency")

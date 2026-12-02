@@ -284,21 +284,15 @@ class TestPlanform:
 class TestOpeningAnglePlanform:
     simple_ocean = 1 - simple_land
 
-    def test_allblack(self):
-        with pytest.raises(ValueError, match=r"No pixels identified in below_mask.*"):
-            _ = shaw_opening_angle_method(np.zeros((10, 10), dtype=int))
-
-    def test_defaults_array_int(self):
-        oap = OpeningAnglePlanform(self.simple_ocean.astype(int))
+    @pytest.mark.parametrize("dtype", [int, bool])
+    def test_defaults_array_dtype(self, dtype):
+        """int and bool arrays are both accepted; float raises (see test below)."""
+        oap = OpeningAnglePlanform(self.simple_ocean.astype(dtype))
         assert isinstance(oap.opening_angles, xr.core.dataarray.DataArray)
         assert oap.opening_angles.shape == self.simple_ocean.shape
         assert oap.below_mask.dtype == bool
-
-    def test_defaults_array_bool(self):
-        oap = OpeningAnglePlanform(self.simple_ocean.astype(bool))
-        assert isinstance(oap.opening_angles, xr.core.dataarray.DataArray)
-        assert oap.opening_angles.shape == self.simple_ocean.shape
-        assert oap.below_mask.dtype == bool
+        assert oap.shape == self.simple_ocean.shape  # shape property set from array
+        assert oap.planform_type == "opening angle"
 
     def test_defaults_array_float_error(self):
         with pytest.raises(TypeError):
@@ -398,29 +392,21 @@ class TestOpeningAnglePlanform:
 class TestMorphologicalPlanform:
     simple_land = simple_land
 
-    def test_defaults_array_int(self):
-        mpm = MorphologicalPlanform(self.simple_land.astype(int), 2)
+    @pytest.mark.parametrize(
+        "dtype, disk",
+        [(int, 2), (bool, 2), (float, 2.0)],
+        ids=["int", "bool", "float"],
+    )
+    def test_defaults_array_dtype(self, dtype, disk):
+        """int, bool, and float arrays all produce a valid planform object."""
+        mpm = MorphologicalPlanform(self.simple_land.astype(dtype), disk)
         assert isinstance(mpm._mean_image, xr.core.dataarray.DataArray)
         assert isinstance(mpm._all_images, np.ndarray)
         assert mpm._mean_image.shape == self.simple_land.shape
         assert len(mpm._all_images.shape) == 3
         assert mpm._all_images.shape[0] == 3
-
-    def test_defaults_array_bool(self):
-        mpm = MorphologicalPlanform(self.simple_land.astype(bool), 2)
-        assert isinstance(mpm._mean_image, xr.core.dataarray.DataArray)
-        assert isinstance(mpm._all_images, np.ndarray)
-        assert mpm._mean_image.shape == self.simple_land.shape
-        assert len(mpm._all_images.shape) == 3
-        assert mpm._all_images.shape[0] == 3
-
-    def test_defaults_array_float(self):
-        mpm = MorphologicalPlanform(self.simple_land.astype(float), 2.0)
-        assert isinstance(mpm._mean_image, xr.core.dataarray.DataArray)
-        assert isinstance(mpm._all_images, np.ndarray)
-        assert mpm._mean_image.shape == self.simple_land.shape
-        assert len(mpm._all_images.shape) == 3
-        assert mpm._all_images.shape[0] == 3
+        assert mpm.shape == self.simple_land.shape  # shape property set from array
+        assert mpm.planform_type == "morphological method"
 
     def test_invalid_disk_arg(self):
         with pytest.raises(TypeError):

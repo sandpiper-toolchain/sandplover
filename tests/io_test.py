@@ -121,14 +121,11 @@ class TestNetCDFIO:
         assert dataset_size == dataset_size_after
         assert inmemory_size < inmemory_size_after
 
-    def test_hdf5_io_init_without_engine(self, hdf_io):
-        assert hdf_io.io_type == "file"
-        assert hdf_io._engine == "h5netcdf"
-        assert len(hdf_io._in_memory_variables) == 0
-
-    def test_hdf5_io_init_with_engine(self):
-        # Needs explicit engine="h5netcdf"; cannot use the shared fixture.
-        netcdf_io = NetCDFIO(hdf_path, engine="h5netcdf")
+    @pytest.mark.parametrize(
+        "kwargs", [{}, {"engine": "h5netcdf"}], ids=["auto", "explicit"]
+    )
+    def test_hdf5_io_init(self, kwargs):
+        netcdf_io = NetCDFIO(hdf_path, **kwargs)
         assert netcdf_io.io_type == "file"
         assert netcdf_io._engine == "h5netcdf"
         assert len(netcdf_io._in_memory_variables) == 0
@@ -185,8 +182,11 @@ class TestDictionaryIO:
         "velocity": np.random.normal(size=_shape),
     }
 
-    def test_create_from_xarray_data(self):
-        dict_io = DictionaryIO(self.dict_xr)
+    @pytest.mark.parametrize(
+        "kwargs", [{}, {"dimensions": (3, 4, 5)}], ids=["no_dims", "dims_ignored"]
+    )
+    def test_create_from_xarray_data(self, kwargs):
+        dict_io = DictionaryIO(self.dict_xr, **kwargs)
         assert ("eta" in dict_io._in_memory_variables) is True
         assert isinstance(dict_io["eta"], xr.core.dataarray.DataArray)
 
@@ -199,11 +199,6 @@ class TestDictionaryIO:
         assert isinstance(dict_io_str.aux["eta"], np.ndarray)
         assert isinstance(dict_io_dict["eta"], np.ndarray)
         assert isinstance(dict_io_dict.aux["eta"], np.ndarray)
-
-    def test_dimensions_ignored_if_xarray(self):
-        dict_io = DictionaryIO(self.dict_xr, dimensions=(3, 4, 5))
-        assert ("eta" in dict_io._in_memory_variables) is True
-        assert isinstance(dict_io["eta"], xr.core.dataarray.DataArray)
 
     def test_create_from_numpy_data_nodims(self):
         dict_io = DictionaryIO(self.dict_np)
@@ -229,15 +224,12 @@ class TestDictionaryIO:
         assert isinstance(dict_io["y"], np.ndarray)
         assert np.all(dict_io["eta"] == self.dict_np["eta"])
 
-    def test_bad_dimensions_types(self):
+    @pytest.mark.parametrize(
+        "bad_dims", [(3, 4, 5), 1, "string", ["list", "string"]]
+    )
+    def test_bad_dimensions_types(self, bad_dims):
         with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=(3, 4, 5))
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=1)
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions="string")
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=["list", "string"])
+            _ = DictionaryIO(self.dict_np, dimensions=bad_dims)
 
     def test_bad_dimensions_length(self):
         with pytest.raises(ValueError, match=r"`dimensions` must .*"):

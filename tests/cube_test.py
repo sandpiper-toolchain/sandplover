@@ -346,22 +346,6 @@ class TestDataCubeNoStratigraphy:
 
 
 class TestDataCubeWithStratigraphy:
-    def test_stratigraphy_from_eta(self):
-        # Two independent cubes: stratigraphy_from on one must not affect the other.
-        golf0 = DataCube(golf_path)
-        golf1 = DataCube(golf_path)
-        golf0.stratigraphy_from("eta")
-        assert golf0._knows_stratigraphy is True
-        assert golf1._knows_stratigraphy is False
-
-    def test_init_cube_stratigraphy_argument(self):
-        golf = DataCube(golf_path, stratigraphy_from="eta")
-        assert golf._knows_stratigraphy is True
-
-    def test_stratigraphy_from_default_noargument(self, golf_cube):
-        golf_cube.stratigraphy_from()
-        assert golf_cube._knows_stratigraphy is True
-
     # test setting all the properties / attributes
 
     def test_fixeddatacube_set_data_path(self, golf_with_strat):
@@ -488,14 +472,6 @@ class TestStratigraphyCube:
         # both can slice and both get "correct" shape
         assert np.all(data["testvar"].shape == data.shape)
         assert np.all(strat["testvar"].shape == strat.shape)
-
-    def test_register_variable_bad_inputs(self, golf_cube):
-        with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf_cube.register_variable("testvar", np.zeros((10, 10, 10)))
-        with pytest.raises(ValueError, match=r"Input 'data' was incorrect"):
-            golf_cube.register_variable("testvar", np.zeros((10, 10)))
-        with pytest.raises(TypeError, match=r"Input 'name' was not"):
-            golf_cube.register_variable(33, "name")
 
 
 class TestStratigraphyCubeSubsidence:

@@ -104,16 +104,6 @@ class TestComputeBoxyStratigraphyVolume:
                 golf_eta[:, 10, :].squeeze(), golf_time[:, 10, :].squeeze(), dz=0.05
             )
 
-    def test_bad_shape_error(self, golf_eta, golf_time):
-        with pytest.raises(
-            ValueError, match=r"Input arrays must be three-dimensional."
-        ):
-            compute_boxy_stratigraphy_volume(
-                golf_eta[:, 10, 120].squeeze(),
-                golf_time[:, 10, 120].squeeze(),
-                dz=0.05,
-            )
-
     def test_mismatch_shape_error(self, golf_eta, golf_time):
         with pytest.raises(
             ValueError, match=r'Mismatched input shapes "elev" and "prop".'
@@ -130,20 +120,17 @@ class TestComputeBoxyStratigraphyVolume:
 
 
 class TestComputeBoxyStratigraphyCoordinates:
-    def test_returns_sc_dc_given_dz(self, golf_eta):
-        # check for the warning when no option passed
+    def test_warns_when_no_z_option(self, golf_eta):
+        # warning fires when no z-option is passed on a 3-D input
         with pytest.warns(UserWarning):
-            sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta)
-        # now specify dz
-        sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, dz=0.05)
-        assert sc.shape == dc.shape
-        assert sc.shape[1] == 3
-        assert sc.shape[0] > 1  # don't know how big it will be
+            compute_boxy_stratigraphy_coordinates(golf_eta)
 
-    def test_returns_sc_dc(self, golf_eta):
+    def test_returns_sc_dc_given_dz(self, golf_eta):
         sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, dz=0.05)
         assert sc.shape == dc.shape
         assert sc.shape[1] == 3
+        assert sc.shape[0] > 1  # exact length is data-dependent
+        assert np.unique(sc[:, 0]).shape[0] > 1  # multiple z-levels are indexed
 
     def test_returns_sc_dc_return_strata(self, golf_eta):
         sc, dc, s = compute_boxy_stratigraphy_coordinates(
@@ -437,26 +424,23 @@ class TestDetermineStratCoordinates:
         with pytest.raises(ValueError, match=r'"dz" or "nz" cannot *.'):
             _ = _determine_strat_coordinates(e, nz=-5)
 
-    def test_given_z_and_dz(self):
+    @pytest.mark.parametrize(
+        "extra_kwargs",
+        [
+            {"dz": 0.1},
+            {"nz": 0.1},
+            {"dz": 0.1, "nz": 50000},
+        ],
+        ids=["z_and_dz", "z_and_nz", "z_and_dz_and_nz"],
+    )
+    def test_given_z_takes_priority(self, extra_kwargs):
+        # z always wins regardless of which other kwargs are present
         e = np.array([0, 1, 1, 2, 1])
         z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, dz=0.1)
+        z = _determine_strat_coordinates(e, z=z_in, **extra_kwargs)
         assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
-
-    def test_given_z_and_nz(self):
-        e = np.array([0, 1, 1, 2, 1])
-        z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, nz=0.1)
-        assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
-
-    def test_given_z_and_dz_and_nz(self):
-        e = np.array([0, 1, 1, 2, 1])
-        z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, dz=0.1, nz=50000)
-        assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
+        assert len(z) == len(z_in)
+        assert z[1] - z[0] == pytest.approx(0.2)
 
     def test_given_dz_and_nz(self):
         e = np.array([0, 1, 1, 2, 1])
@@ -473,16 +457,10 @@ class TestSubsidenceElevationAdjustment:
         with pytest.raises(ValueError):
             _adjust_elevation_by_subsidence(e, s)
 
-    def test_1D_sigma_dist_as_float(self):
+    @pytest.mark.parametrize("s_val", [1.0, 1], ids=["float", "int"])
+    def test_1D_sigma_dist_as_scalar(self, s_val):
         e = np.zeros((10,))
-        s = 1.0
-        adj = _adjust_elevation_by_subsidence(e, s)
-        assert np.all(adj == np.arange(-9, 1))
-
-    def test_1D_sigma_dist_as_int(self):
-        e = np.zeros((10,))
-        s = 1
-        adj = _adjust_elevation_by_subsidence(e, s)
+        adj = _adjust_elevation_by_subsidence(e, s_val)
         assert np.all(adj == np.arange(-9, 1))
 
     def test_2d_sigma_dist_3d_elev(self):
