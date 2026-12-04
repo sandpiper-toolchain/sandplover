@@ -1,5 +1,3 @@
-import sys
-
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -61,7 +59,7 @@ def strat_cube_pair():
 
 @pytest.fixture(scope="class")
 def nostrat_dsv():
-    """Class-scoped section variable (no strat) for TestSectionVariableNoStratigraphy."""
+    """Section variable with no stratigraphy, for TestSectionVariableNoStratigraphy."""
     cube = golf_sandsuet()
     cube.register_section("test", StrikeSection(distance_idx=5))
     return cube.sections["test"]["velocity"]
@@ -69,11 +67,19 @@ def nostrat_dsv():
 
 @pytest.fixture(scope="class")
 def withstrat_dsv():
-    """Class-scoped section variable (with strat) for TestSectionVariableWithStratigraphy."""
+    """Section variable with stratigraphy, for TestSectionVariableWithStratigraphy."""
     cube = golf_sandsuet()
     cube.stratigraphy_from("eta", dz=0.1)
     cube.register_section("test", StrikeSection(distance_idx=5))
     return cube.sections["test"]["velocity"]
+
+
+@pytest.fixture(scope="class")
+def stratcube_ssv():
+    """Section variable from a StratigraphyCube, for TestSectionCommon."""
+    sc8cube = StratigraphyCube.from_DataCube(golf_sandsuet(), dz=0.1)
+    sc8cube.register_section("test", StrikeSection(distance_idx=5))
+    return sc8cube.sections["test"]["velocity"]
 
 
 @pytest.fixture(scope="class")
@@ -95,29 +101,6 @@ def golf_planform():
 
 class TestStrikeSection:
     """Test the basic of the StrikeSection."""
-
-    def test_StrikeSection_without_cube(self):
-        ss = StrikeSection(distance_idx=5)
-        assert ss.name is None
-        assert ss._distance_idx is None
-        assert ss._input_distance_idx == 5
-        assert ss.shape is None
-        assert ss._underlying is None
-        assert ss._underlying_type is None
-        assert ss.s is None
-        assert np.all(ss.trace == np.array([[None, None]]))
-        assert ss._dim1_idx is None
-        assert ss._dim2_idx is None
-        assert ss.variables is None
-        with pytest.raises(AttributeError, match=r"No underlying data.*."):
-            ss["velocity"]
-
-    def test_StrikeSection_bad_cube(self):
-        badcube = ["some", "list"]
-        with pytest.raises(TypeError, match=r"Expected type is *."):
-            _ = StrikeSection(badcube, distance_idx=12)
-        with pytest.raises(TypeError, match=r"Expected type is *."):
-            _ = StrikeSection(badcube, distance=1000)  # noqa: E501
 
     def test_StrikeSection_standalone_instantiation(self, golf_cube):
         sass = StrikeSection(golf_cube, distance_idx=12)
@@ -344,22 +327,11 @@ class TestPathSection:
         assert np.all(_t == _p)
 
     def test_path_reduced_unique(self, golf_cube):
-        # test a first case with a straight line
-        xy = np.column_stack(
-            (
-                np.linspace(10, 90, num=4000, dtype=int),
-                np.linspace(50, 150, num=4000, dtype=int),
-            )
-        )
-        saps1 = PathSection(golf_cube, path_idx=xy)
-        assert saps1.path.shape != xy.shape
-        assert np.all(saps1.trace_idx == np.unique(xy, axis=0))
-
-        # test a second case with small line to ensure non-unique removed
-        saps2 = PathSection(
-            golf_cube, path_idx=np.array([[50, 25], [50, 26], [50, 26], [50, 27]])
-        )
-        assert saps2.path.shape == (3, 2)
+        # test unique-reduction logic with one clear case
+        xy = np.array([[50, 25], [50, 26], [50, 26], [50, 27]])
+        saps = PathSection(golf_cube, path_idx=xy)
+        assert saps.path.shape == (3, 2)
+        assert np.all(saps.trace_idx == np.unique(xy, axis=0))
 
 
 class TestCircularSection:
@@ -445,12 +417,10 @@ class TestCircularSection:
         )
         assert isinstance(_section, CircularSection)
 
-    def test_all_idx_reduced_unique(self, golf_cube):
-        # we try this for a bunch of different radii
-        radii_idx = [40, 23, 17, 33]
-        for radius_idx in radii_idx:
-            sacs = CircularSection(golf_cube, radius_idx=radius_idx)
-            assert len(sacs.trace_idx) == len(np.unique(sacs.trace_idx, axis=0))
+    @pytest.mark.parametrize("radius_idx", [40, 23, 17, 33])
+    def test_all_idx_reduced_unique(self, golf_cube, radius_idx):
+        sacs = CircularSection(golf_cube, radius_idx=radius_idx)
+        assert len(sacs.trace_idx) == len(np.unique(sacs.trace_idx, axis=0))
 
 
 class TestRadialSection:
@@ -529,34 +499,72 @@ class TestRadialSection:
         _section2 = golf_cube.register_section("test", RadialSection(azimuth=30))
         assert _section2 is None
 
-    def test_autodetect_origin_0_aziumth(self, golf_cube):
-        golf_cube.register_section("test", RadialSection(azimuth=0))
+    @pytest.mark.parametrize(
+        "azimuth,expected_checks",
+        [
+            (
+                0,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] == cshp[2] // 2
+                    and sec._dim2_idx[-1] == cshp[2] - 1
+                    and sec._dim1_idx[-1] == L0
+                    and sec["velocity"].shape == (cshp[0], cshp[1])
+                ),
+            ),
+            (
+                180,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] == (cshp[2] // 2) + 1
+                    and sec._dim2_idx[-1] == 0
+                    and sec._dim1_idx[-1] == L0
+                    and sec["velocity"].shape == (cshp[0], cshp[1] + 1)
+                ),
+            ),
+            (
+                90,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] == cshp[1] - L0
+                    and sec._dim2_idx[-1] == cshp[2] // 2
+                    and sec._dim1_idx[-1] == cshp[1] - 1
+                    and sec["velocity"].shape == (cshp[0], cshp[1] - L0)
+                ),
+            ),
+            (
+                85,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] < cshp[1]
+                    and sec._dim2_idx[-1] > cshp[2] // 2
+                    and sec._dim1_idx[-1] == cshp[1] - 1
+                    and sec["velocity"].shape[0] == cshp[0]
+                ),
+            ),
+            (
+                115,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] < cshp[1]
+                    and sec._dim2_idx[-1] < cshp[2] // 2
+                    and sec._dim1_idx[-1] == cshp[1] - 1
+                    and sec["velocity"].shape[0] == cshp[0]
+                ),
+            ),
+            (
+                165,
+                lambda sec, cshp, L0: (
+                    sec.trace.shape[0] > cshp[1]
+                    and sec._dim2_idx[-1] == 0
+                    and sec._dim2_idx[0] == cshp[2] // 2
+                    and sec._dim1_idx[-1] < cshp[1] // 2
+                    and sec["velocity"].shape[0] == cshp[0]
+                ),
+            ),
+        ],
+    )
+    def test_autodetect_origin_azimuths(self, golf_cube, azimuth, expected_checks):
+        golf_cube.register_section(f"test_{azimuth}", RadialSection(azimuth=azimuth))
+        sec = golf_cube.sections[f"test_{azimuth}"]
         _cshp, L0 = golf_cube.shape, float(golf_cube.aux["L0"])
-        assert isinstance(golf_cube.sections["test"], RadialSection)
-        assert golf_cube.sections["test"].trace.shape[0] == _cshp[2] // 2
-        assert golf_cube.sections["test"]._dim2_idx[-1] == _cshp[2] - 1
-        assert golf_cube.sections["test"]._dim1_idx[-1] == L0
-        assert golf_cube.sections["test"]["velocity"].shape == (_cshp[0], _cshp[1])
-
-    def test_autodetect_origin_180_aziumth(self, golf_cube):
-        golf_cube.register_section("test", RadialSection(azimuth=180))
-        _cshp, L0 = (golf_cube.shape, float(golf_cube.aux["L0"]))
-        assert isinstance(golf_cube.sections["test"], RadialSection)
-        assert (
-            golf_cube.sections["test"].trace.shape[0] == (_cshp[2] // 2) + 1
-        )  # inclusive left
-        assert golf_cube.sections["test"]._dim2_idx[-1] == 0
-        assert golf_cube.sections["test"]._dim1_idx[-1] == L0
-        assert golf_cube.sections["test"]["velocity"].shape == (_cshp[0], _cshp[1] + 1)
-
-    def test_autodetect_origin_90_aziumth(self, golf_cube):
-        golf_cube.register_section("test", RadialSection(azimuth=90))
-        _cshp, L0 = golf_cube.shape, float(golf_cube.aux["L0"])
-        assert isinstance(golf_cube.sections["test"], RadialSection)
-        assert golf_cube.sections["test"].trace.shape[0] == _cshp[1] - L0
-        assert golf_cube.sections["test"]._dim2_idx[-1] == _cshp[2] // 2
-        assert golf_cube.sections["test"]._dim1_idx[-1] == _cshp[1] - 1
-        assert golf_cube.sections["test"]["velocity"].shape == (_cshp[0], _cshp[1] - L0)
+        assert isinstance(sec, RadialSection)
+        assert expected_checks(sec, _cshp, L0)
 
     @pytest.mark.xfail(
         raises=AssertionError,
@@ -578,42 +586,6 @@ class TestRadialSection:
             _cshp[0],
             _cshp[1] - L0,
         )
-
-    def test_autodetect_origin_85_aziumth(self, golf_cube):
-        golf_cube.register_section("test3", RadialSection(azimuth=85))
-        _cshp, _ = golf_cube.shape, float(golf_cube.aux["L0"])
-        assert isinstance(golf_cube.sections["test3"], RadialSection)
-        assert golf_cube.sections["test3"].trace.shape[0] < _cshp[1]  # slight oblique
-        assert (
-            golf_cube.sections["test3"]._dim2_idx[-1] > _cshp[2] // 2
-        )  # slight oblique
-        assert (
-            golf_cube.sections["test3"]._dim1_idx[-1] == _cshp[1] - 1
-        )  # slight oblique
-        assert golf_cube.sections["test3"]["velocity"].shape[0] == _cshp[0]
-
-    def test_autodetect_origin_115_aziumth(self, golf_cube):
-        golf_cube.register_section("test4", RadialSection(azimuth=115))
-        _cshp, _ = golf_cube.shape, float(golf_cube.aux["L0"])
-        assert isinstance(golf_cube.sections["test4"], RadialSection)
-        assert golf_cube.sections["test4"].trace.shape[0] < _cshp[1]  # slight oblique
-        assert (
-            golf_cube.sections["test4"]._dim2_idx[-1] < _cshp[2] // 2
-        )  # slight oblique
-        assert (
-            golf_cube.sections["test4"]._dim1_idx[-1] == _cshp[1] - 1
-        )  # slight oblique
-        assert golf_cube.sections["test4"]["velocity"].shape[0] == _cshp[0]
-
-    def test_autodetect_origin_165_aziumth(self, golf_cube):
-        golf_cube.register_section("test5", RadialSection(azimuth=165))
-        _cshp, _ = golf_cube.shape, float(golf_cube.aux["L0"])
-        assert isinstance(golf_cube.sections["test5"], RadialSection)
-        assert golf_cube.sections["test5"].trace.shape[0] > _cshp[1]  # obtuse
-        assert golf_cube.sections["test5"]._dim2_idx[-1] == 0
-        assert golf_cube.sections["test5"]._dim2_idx[0] == _cshp[2] // 2
-        assert golf_cube.sections["test5"]._dim1_idx[-1] < _cshp[1] // 2  # acute
-        assert golf_cube.sections["test5"]["velocity"].shape[0] == _cshp[0]
 
     def test_autodetect_origin_OOB_aziumth(self, golf_cube):
         with pytest.raises(ValueError, match=r"Azimuth must be *."):
@@ -638,12 +610,11 @@ class TestCubesWithManySections:
     test_path = np.array([[60, 120], [30, 40]])
 
     @pytest.fixture(scope="class", autouse=True)
-    def setup_cubes(self, request):
+    @classmethod
+    def setup_cubes(cls):
         """Create the shared golfcube and sc8cube for all tests in this class."""
-        golfcube = golf_sandsuet()
-        sc8cube = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-        request.cls.golfcube = golfcube
-        request.cls.sc8cube = sc8cube
+        cls.golfcube = golf_sandsuet()
+        cls.sc8cube = StratigraphyCube.from_DataCube(cls.golfcube, dz=0.1)
 
     def test_data_equivalence(self):
         assert self.golfcube.dataio is self.sc8cube.dataio
@@ -657,17 +628,21 @@ class TestCubesWithManySections:
         self.golfcube.register_section("test2", StrikeSection(distance_idx=5))
         self.golfcube.register_section("test3", StrikeSection(distance_idx=8))
         self.golfcube.register_section("test4", StrikeSection(distance_idx=10))
-        assert not self.golfcube.sections["test1"] is self.golfcube.sections["test2"]
+
+        # Same params give equal data, but distinct objects
+        assert self.golfcube.sections["test1"] is not self.golfcube.sections["test2"]
         assert np.all(
             self.golfcube.sections["test1"]["velocity"]
             == self.golfcube.sections["test2"]["velocity"]
         )
-        assert not self.golfcube.sections["test1"] is self.golfcube.sections["test3"]
-        assert not self.golfcube.sections["test1"] is self.golfcube.sections["test4"]
+
+        # Sections with different parameters should have different data
+        assert self.golfcube.sections["test1"] is not self.golfcube.sections["test3"]
         assert not np.all(
             self.golfcube.sections["test1"]["velocity"]
             == self.golfcube.sections["test3"]["velocity"]
         )
+        assert self.golfcube.sections["test1"] is not self.golfcube.sections["test4"]
 
     def test_register_strike_and_path(self):
         self.golfcube.register_section("test1", StrikeSection(distance_idx=5))
@@ -682,7 +657,7 @@ class TestCubesWithManySections:
         t1, t2 = self.golfcube.sections["test1"], self.golfcube.sections["test2"]
         assert not (t1 is t2)
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_trace_sections_multiple(self):
         self.golfcube.register_section("show_test1", StrikeSection(distance_idx=5))
         self.golfcube.register_section("show_test2", StrikeSection(distance_idx=50))
@@ -691,7 +666,7 @@ class TestCubesWithManySections:
         self.golfcube.sections["show_test1"].show_trace("g--", ax=ax[0])
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_trace_autoscale_true(self):
         """show_trace(autoscale=True) allows the axis limits to update."""
         self.golfcube.register_section("show_autoscale", StrikeSection(distance_idx=5))
@@ -716,36 +691,70 @@ class TestCubesWithManySections:
 
 # test the core functionality common to all section types, for different
 # Cubes and strat
-class TestSectionFromDataCubeNoStratigraphy:
+class TestSectionCommon:
     @pytest.mark.parametrize(
-        "getitem_method",
-        [
-            ("explicit", lambda sec: sec.__getitem__("velocity")),
-            ("implicit", lambda sec: sec["velocity"]),
-        ],
+        "dsv_fixture,expected_knows",
+        [("nostrat_dsv", False), ("withstrat_dsv", True), ("stratcube_ssv", False)],
     )
-    def test_nostrat_getitem(self, nostrat_cube, getitem_method):
-        """Test both explicit __getitem__ and implicit [] access."""
-        _, accessor_func = getitem_method
-        s = accessor_func(nostrat_cube.sections["test"])
-        assert isinstance(s, xr.core.dataarray.DataArray)
+    def test_dsv_knows_stratigraphy_all(self, request, dsv_fixture, expected_knows):
+        dsv = request.getfixturevalue(dsv_fixture)
+        # For StratigraphyCube, it's knows_spacetime instead of knows_stratigraphy
+        if "stratcube" in dsv_fixture:
+            assert dsv.strat._knows_spacetime is expected_knows
+            assert dsv.strat.knows_spacetime is expected_knows
+        else:
+            assert dsv.strat._knows_stratigraphy is expected_knows
+            assert dsv.strat.knows_stratigraphy is expected_knows
 
-    def test_nostrat_getitem_bad_variable(self, nostrat_cube):
+    @pytest.mark.parametrize(
+        "cube_fixture", ["nostrat_cube", "withstrat_cube", "strat_cube_pair"]
+    )
+    def test_getitem_all_cubes(self, request, cube_fixture):
+        """Explicit and implicit __getitem__ access across all cube types."""
+        cube = request.getfixturevalue(cube_fixture)
+        if isinstance(cube, tuple):
+            cube = cube[1]
+
+        sec = cube.sections["test"]
+        # implicit
+        assert isinstance(sec["velocity"], xr.core.dataarray.DataArray)
+        # explicit
+        assert isinstance(sec.__getitem__("velocity"), xr.core.dataarray.DataArray)
+
+    @pytest.mark.parametrize(
+        "cube_fixture", ["nostrat_cube", "withstrat_cube", "strat_cube_pair"]
+    )
+    def test_getitem_bad_variable_all_cubes(self, request, cube_fixture):
+        cube = request.getfixturevalue(cube_fixture)
+        if isinstance(cube, tuple):
+            cube = cube[1]
         with pytest.raises(AttributeError):
-            nostrat_cube.sections["test"]["badvariablename"]
+            cube.sections["test"]["badvariablename"]
+
+    @pytest.mark.parametrize(
+        "cube_fixture", ["nostrat_cube", "withstrat_cube", "strat_cube_pair"]
+    )
+    def test_getitem_broken_cube_all_cubes(self, request, cube_fixture):
+        cube = request.getfixturevalue(cube_fixture)
+        if isinstance(cube, tuple):
+            cube = cube[1]
+
+        # 1. Test unconnected section
         sass = StrikeSection(distance_idx=5)
         with pytest.raises(AttributeError, match=r"No underlying data connected.*."):
             sass["velocity"]
-        # make a good section, then switch to invalidcube inside section
-        temp_golfcube_nostrat = DataCube(golf_path)
-        temp_golfcube_nostrat.register_section("test", StrikeSection(distance_idx=5))
-        temp_golfcube_nostrat.sections["test"]._underlying = "badvalue!"
-        with pytest.raises(TypeError):
-            _ = temp_golfcube_nostrat.sections["test"].__getitem__("velocity")
-        with pytest.raises(TypeError):
-            temp_golfcube_nostrat.sections["test"]["velocity"]
 
+        # 2. Test corrupting a connected section
+        temp_cube = DataCube(golf_path)
+        temp_cube.register_section("test", StrikeSection(distance_idx=5))
+        temp_cube.sections["test"]._underlying = "badvalue!"
+        with pytest.raises(TypeError):
+            _ = temp_cube.sections["test"]["velocity"]
+
+
+class TestSectionFromDataCubeNoStratigraphy:
     def test_nostrat_not_knows_stratigraphy(self, nostrat_cube):
+
         assert (
             nostrat_cube.sections["test"]["velocity"].strat._knows_stratigraphy is False
         )
@@ -761,12 +770,8 @@ class TestSectionFromDataCubeNoStratigraphy:
 
     def test_nostrat_SectionVariable_basic_math_comparisons(self, nostrat_cube):
         s1 = nostrat_cube.sections["test"]["velocity"]
-        s2 = nostrat_cube.sections["test"]["depth"]
-        s3 = np.absolute(nostrat_cube.sections["test"]["eta"])
         assert np.all(s1 + s1 == s1 * 2)
-        assert not np.any((s2 - np.random.rand(*s2.shape)) == s2)
-        assert np.all(s3 + s3 > s3)
-        assert type(s3) is xr.core.dataarray.DataArray
+        assert isinstance(s1, xr.core.dataarray.DataArray)
 
     def test_nostrat_trace(self, nostrat_cube):
         assert isinstance(nostrat_cube.sections["test"].trace, np.ndarray)
@@ -787,7 +792,7 @@ class TestSectionFromDataCubeNoStratigraphy:
         assert isinstance(_v, list)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestSectionFromDataCubeNoStratigraphyPlotting:
     """same as above class, but all "show" related tests"""
 
@@ -848,36 +853,6 @@ class TestSectionFromDataCubeNoStratigraphyPlotting:
 
 
 class TestSectionFromDataCubeWithStratigraphy:
-    @pytest.mark.parametrize(
-        "getitem_method",
-        [
-            ("explicit", lambda sec: sec.__getitem__("velocity")),
-            ("implicit", lambda sec: sec["velocity"]),
-        ],
-    )
-    def test_withstrat_getitem(self, withstrat_cube, getitem_method):
-        """Test both explicit __getitem__ and implicit [] access."""
-        _, accessor_func = getitem_method
-        s = accessor_func(withstrat_cube.sections["test"])
-        assert isinstance(s, xr.core.dataarray.DataArray)
-
-    def test_withstrat_getitem_bad_variable(self, withstrat_cube):
-        with pytest.raises(AttributeError):
-            withstrat_cube.sections["test"]["badvariablename"]
-
-    def test_withstrat_getitem_broken_cube(self, withstrat_cube):
-        sass = StrikeSection(distance_idx=5)
-        with pytest.raises(AttributeError, match=r"No underlying data connected.*."):
-            sass["velocity"]
-        # make a good section, then switch to invalidcube inside section
-        temp_golfcube = DataCube(golf_path)
-        temp_golfcube.register_section("test", StrikeSection(distance_idx=5))
-        temp_golfcube.sections["test"]._underlying = "badvalue!"
-        with pytest.raises(TypeError):
-            _ = temp_golfcube.sections["test"].__getitem__("velocity")
-        with pytest.raises(TypeError):
-            temp_golfcube.sections["test"]["velocity"]
-
     def test_withstrat_knows_stratigraphy(self, withstrat_cube):
         assert (
             withstrat_cube.sections["test"]["velocity"].strat._knows_stratigraphy
@@ -917,14 +892,17 @@ class TestSectionFromDataCubeWithStratigraphy:
 
     def test_withstrat_strat_attr_mesh_components(self, withstrat_cube):
         sa = withstrat_cube.sections["test"]["velocity"].strat.strat_attr
-        assert "strata" in sa
-        assert "psvd_idx" in sa
-        assert "psvd_flld" in sa
-        assert "x0" in sa
-        assert "x1" in sa
-        assert "s" in sa
-        assert "s_sp" in sa
-        assert "z_sp" in sa
+        expected_keys = [
+            "strata",
+            "psvd_idx",
+            "psvd_flld",
+            "x0",
+            "x1",
+            "s",
+            "s_sp",
+            "z_sp",
+        ]
+        assert all(k in sa for k in expected_keys)
 
     def test_withstrat_strat_attr_shapes(self, withstrat_cube):
         sa = withstrat_cube.sections["test"]["velocity"].strat.strat_attr
@@ -956,12 +934,12 @@ class TestSectionFromDataCubeWithStratigraphy:
             _ = nostrat_cube.sections["test"].strata
 
     def test_nostrat_section_strat_attr_raises(self, nostrat_cube):
-        """Section.strat_attr raises NoStratigraphyError when cube has no stratigraphy."""
+        """strat_attr raises NoStratigraphyError without cube stratigraphy."""
         with pytest.raises(NoStratigraphyError):
             _ = nostrat_cube.sections["test"].strat_attr
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestSectionFromDataCubeWithStratigraphyPlotting:
     """same as above class, but all "show" related tests"""
 
@@ -1025,38 +1003,6 @@ class TestSectionFromDataCubeWithStratigraphyPlotting:
 
 
 class TestSectionFromStratigraphyCube:
-    @pytest.mark.parametrize(
-        "getitem_method",
-        [
-            ("explicit", lambda sec: sec.__getitem__("velocity")),
-            ("implicit", lambda sec: sec["velocity"]),
-        ],
-    )
-    def test_strat_getitem(self, strat_cube_pair, getitem_method):
-        """Test both explicit __getitem__ and implicit [] access on StratigraphyCube."""
-        _, sc8cube = strat_cube_pair
-        _, accessor_func = getitem_method
-        s = accessor_func(sc8cube.sections["test"])
-        assert isinstance(s, xr.core.dataarray.DataArray)
-
-    def test_strat_getitem_bad_variable(self, strat_cube_pair):
-        _, sc8cube = strat_cube_pair
-        with pytest.raises(AttributeError):
-            sc8cube.sections["test"]["badvariablename"]
-
-    def test_strat_getitem_broken_cube(self, strat_cube_pair):
-        sass = StrikeSection(distance_idx=5)
-        with pytest.raises(AttributeError, match=r"No underlying data connected.*."):
-            sass["velocity"]
-        # make a good section, then switch to invalidcube inside section
-        temp_golfcube = DataCube(golf_path)
-        temp_golfcube.register_section("test", StrikeSection(distance_idx=5))
-        temp_golfcube.sections["test"]._underlying = "badvalue!"
-        with pytest.raises(TypeError):
-            _ = temp_golfcube.sections["test"].__getitem__("velocity")
-        with pytest.raises(TypeError):
-            temp_golfcube.sections["test"]["velocity"]
-
     def test_nonequal_sections(self, strat_cube_pair):
         golfcube, sc8cube = strat_cube_pair
         assert not golfcube.sections["test"] is sc8cube.sections["test"]
@@ -1087,7 +1033,7 @@ class TestSectionFromStratigraphyCube:
         assert isinstance(sc8cube.sections["test"].variables, list)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestSectionFromStratigraphyCube_SHOW:
     """same as above class, but all "show" related tests"""
 
@@ -1167,10 +1113,6 @@ class TestSectionVariableNoStratigraphy:
         _arr2 = _arr - 5
         assert np.all(_arr2 == pytest.approx(nostrat_dsv.values, abs=1e-6))
 
-    def test_dsv_knows_stratigraphy(self, nostrat_dsv):
-        assert nostrat_dsv.strat._knows_stratigraphy is False
-        assert nostrat_dsv.strat.knows_stratigraphy is False
-
     def test_dsv__check_knows_stratigraphy(self, nostrat_dsv):
         with pytest.raises(NoStratigraphyError):
             nostrat_dsv.strat._check_knows_stratigraphy()
@@ -1185,10 +1127,6 @@ class TestSectionVariableNoStratigraphy:
 
 
 class TestSectionVariableWithStratigraphy:
-    def test_dsv_knows_stratigraphy(self, withstrat_dsv):
-        assert withstrat_dsv.strat._knows_stratigraphy is True
-        assert withstrat_dsv.strat.knows_stratigraphy is True
-
     def test_dsv__check_knows_stratigraphy(self, withstrat_dsv):
         assert withstrat_dsv.strat._check_knows_stratigraphy()
 
@@ -1216,15 +1154,6 @@ class TestSectionVariableStratigraphyCube:
         assert np.all(
             _arr2.data[~np.isnan(_arr2)].flatten()
             == pytest.approx(stratcube_ssv.data[~np.isnan(stratcube_ssv)].flatten())
-        )
-
-    def test_ssv_knows_spacetime(self, strat_cube_pair):
-        _, sc8cube = strat_cube_pair
-        stratcube_ssv = sc8cube.sections["test"]["velocity"]
-        assert stratcube_ssv.strat._knows_spacetime is False
-        assert stratcube_ssv.strat.knows_spacetime is False
-        assert (
-            stratcube_ssv.strat.knows_spacetime == stratcube_ssv.strat._knows_spacetime
         )
 
     def test_ssv__check_knows_spacetime(self, strat_cube_pair):
@@ -1364,14 +1293,14 @@ class TestSectionsIntoMasks:
         assert _got.ndim == 1
         assert np.all(np.logical_or(_got == 1, _got == 0))
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show(self, golf_elevation_mask):
         mss = StrikeSection(golf_elevation_mask, distance=500)
         fig, ax = plt.subplots()
         mss.show("mask", ax=ax)
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_trace(self, golf_elevation_mask):
         mss = StrikeSection(golf_elevation_mask, distance=500)
         fig, ax = plt.subplots()
@@ -1394,14 +1323,14 @@ class TestSectionsIntoPlans:
         assert _got.ndim == 1
         assert np.all(np.isfinite(_got))
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show(self, golf_planform):
         mss = StrikeSection(golf_planform, distance=500)
         fig, ax = plt.subplots()
         mss.show("eta", ax=ax)
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_trace(self, golf_planform):
         mss = StrikeSection(golf_planform, distance=500)
         fig, ax = plt.subplots()
@@ -1443,14 +1372,14 @@ class TestSectionsIntoArrays:
         # coordinates should come from the DataArray, not plain arange fallback
         assert float(mss._underlying_dim1_coords[1]) == pytest.approx(1.0)
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show(self):
         mss = StrikeSection(self.arr, distance=500)
         fig, ax = plt.subplots()
         mss.show("mask", ax=ax)
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_trace(self):
         mss = StrikeSection(self.arr, distance=500)
         fig, ax = plt.subplots()

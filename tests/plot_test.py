@@ -1,5 +1,3 @@
-import sys
-
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -70,7 +68,7 @@ def stratcube_section_variable():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestAppendColorbar:
     def test_append_colorbar_working(self):
         """Test that the routine works.
@@ -103,7 +101,7 @@ class TestAppendColorbar:
         assert cb.formatter is _formatter
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestStyleAxesKm:
     def test_style_axes_km_ax(self):
         fig, ax = plt.subplots(1, 6)
@@ -137,7 +135,7 @@ class TestStyleAxesKm:
         plt.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestFillSteps:
     """Test the `_fill_steps` function."""
 
@@ -198,7 +196,7 @@ class TestFillSteps:
         assert np.all(pc.get_facecolors()[0] == _exp)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestSODTTST:
     """Test the `show_one_dimensional_trajectory_to_strata` function."""
 
@@ -296,184 +294,82 @@ class TestSODTTST:
         plt.close()
 
 
+# the (section-variable fixture, data mode, expected outcome, match) matrix shared by
+# get_display_arrays / get_display_lines / get_display_limits. ``outcome`` is either an
+# Exception subclass (the call must raise it) or the string "ok" (the call must succeed
+# and pass the function-specific check in the test below).
+_DISPLAY_CASES = [
+    ("nostrat_section_variable", "spacetime", "ok", None),
+    ("nostrat_section_variable", "preserved", NoStratigraphyError, None),
+    ("nostrat_section_variable", "stratigraphy", NoStratigraphyError, None),
+    ("strat_section_variable", "spacetime", "ok", None),
+    ("strat_section_variable", "preserved", "ok", None),
+    ("strat_section_variable", "stratigraphy", "ok", None),
+    (
+        "stratcube_section_variable",
+        "spacetime",
+        AttributeError,
+        r'No "spacetime" or "preserved"*.',
+    ),
+    (
+        "stratcube_section_variable",
+        "preserved",
+        AttributeError,
+        r'No "spacetime" or "preserved"*.',
+    ),
+    ("stratcube_section_variable", "stratigraphy", "ok", None),
+    ("strat_section_variable", "badstring", ValueError, r"Bad data*."),
+    ("stratcube_section_variable", "badstring", ValueError, r"Bad data*."),
+]
+
+
+def _expect_raise(outcome, match, call):
+    """Assert ``call`` raises ``outcome`` (optionally matching ``match``)."""
+    with pytest.raises(outcome, match=match):
+        call()
+
+
 class TestGetDisplayArrays:
-    def test_dsv_nostrat_get_display_arrays_spacetime(self, nostrat_section_variable):
-        _data, _X, _Y = get_display_arrays(nostrat_section_variable, data="spacetime")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.all(_data == nostrat_section_variable)
-
-    def test_dsv_nostrat_get_display_arrays_preserved(self, nostrat_section_variable):
-        with pytest.raises(NoStratigraphyError):
-            get_display_arrays(nostrat_section_variable, data="preserved")
-
-    def test_dsv_nostrat_get_display_arrays_stratigraphy(
-        self, nostrat_section_variable
-    ):
-        with pytest.raises(NoStratigraphyError):
-            get_display_arrays(nostrat_section_variable, data="stratigraphy")
-
-    def test_dsv_get_display_arrays_spacetime(self, strat_section_variable):
-        _data, _X, _Y = get_display_arrays(strat_section_variable, data="spacetime")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.all(_data == strat_section_variable)
-
-    def test_dsv_get_display_arrays_preserved(self, strat_section_variable):
-        _data, _X, _Y = get_display_arrays(strat_section_variable, data="preserved")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.any(np.isnan(_data))  # check that some are False
-
-    def test_dsv_get_display_arrays_stratigraphy(self, strat_section_variable):
-        _data, _X, _Y = get_display_arrays(strat_section_variable, data="stratigraphy")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-
-    def test_dsv_get_display_arrays_badstring(self, strat_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data *."):
-            _data, _X, _Y = get_display_arrays(strat_section_variable, data="badstring")
-
-    def test_ssv_get_display_arrays_spacetime(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _X, _Y = get_display_arrays(
-                stratcube_section_variable, data="spacetime"
-            )
-
-    def test_ssv_get_display_arrays_preserved(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _X, _Y = get_display_arrays(
-                stratcube_section_variable, data="preserved"
-            )
-
-    def test_ssv_get_display_arrays_stratigraphy(self, stratcube_section_variable):
-        _data, _X, _Y = get_display_arrays(
-            stratcube_section_variable, data="stratigraphy"
-        )
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-
-    def test_ssv_get_display_arrays_badstring(self, stratcube_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data *."):
-            _data, _X, _Y = get_display_arrays(
-                stratcube_section_variable, data="badstring"
-            )
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_arrays(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _data, _X, _Y = get_display_arrays(dsv, data=data)
+            assert _data.shape[0] == _X.shape[0] - 1
+            assert _data.shape[1] == _Y.shape[1] - 1
+            if data == "spacetime":
+                assert np.all(_data == dsv)
+            elif data == "preserved":
+                assert np.any(np.isnan(_data))
+            return
+        _expect_raise(outcome, match, lambda: get_display_arrays(dsv, data=data))
 
 
 class TestGetDisplayLines:
-    def test_dsv_nostrat_get_display_lines_spacetime(self, nostrat_section_variable):
-        _data, _segments = get_display_lines(
-            nostrat_section_variable, data="spacetime"
-        )
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_nostrat_get_display_lines_preserved(self, nostrat_section_variable):
-        with pytest.raises(NoStratigraphyError):
-            get_display_lines(nostrat_section_variable, data="preserved")
-
-    def test_dsv_nostrat_get_display_lines_stratigraphy(
-        self, nostrat_section_variable
-    ):
-        with pytest.raises(NoStratigraphyError):
-            get_display_lines(nostrat_section_variable, data="stratigraphy")
-
-    def test_dsv_get_display_lines_spacetime(self, strat_section_variable):
-        _data, _segments = get_display_lines(strat_section_variable, data="spacetime")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_preserved(self, strat_section_variable):
-        _data, _segments = get_display_lines(strat_section_variable, data="preserved")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_stratigraphy(self, strat_section_variable):
-        _data, _segments = get_display_lines(
-            strat_section_variable, data="stratigraphy"
-        )
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_badstring(self, strat_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_lines(strat_section_variable, data="badstring")
-
-    def test_ssv_get_display_lines_spacetime(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _segments = get_display_lines(
-                stratcube_section_variable, data="spacetime"
-            )
-
-    def test_ssv_get_display_lines_preserved(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            get_display_lines(stratcube_section_variable, data="preserved")
-
-    def test_ssv_get_display_lines_badstring(self, stratcube_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_lines(stratcube_section_variable, data="badstring")
-
-    @pytest.mark.xfail(
-        raises=NotImplementedError,
-        strict=True,
-        reason="Have not determined how to implement yet.",
-    )
-    def test_ssv_get_display_lines_stratigraphy(self, stratcube_section_variable):
-        get_display_lines(stratcube_section_variable, data="stratigraphy")
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_lines(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        # stratigraphy on a StratigraphyCube section variable is not implemented
+        if fixture == "stratcube_section_variable" and data == "stratigraphy":
+            with pytest.raises(NotImplementedError):
+                get_display_lines(dsv, data=data)
+            return
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _data, _segments = get_display_lines(dsv, data=data)
+            assert _segments.shape[1:] == (2, 2)
+            return
+        _expect_raise(outcome, match, lambda: get_display_lines(dsv, data=data))
 
 
 class TestGetDisplayLimits:
-    def test_dsv_nostrat_get_display_limits_spacetime(self, nostrat_section_variable):
-        _lims = get_display_limits(nostrat_section_variable, data="spacetime")
-        assert len(_lims) == 4
-
-    def test_dsv_nostrat_get_display_limits_preserved(self, nostrat_section_variable):
-        with pytest.raises(NoStratigraphyError):
-            get_display_limits(nostrat_section_variable, data="preserved")
-
-    def test_dsv_nostrat_get_display_limits_stratigraphy(
-        self, nostrat_section_variable
-    ):
-        with pytest.raises(NoStratigraphyError):
-            get_display_limits(nostrat_section_variable, data="stratigraphy")
-
-    def test_dsv_get_display_limits_spacetime(self, strat_section_variable):
-        _lims = get_display_limits(strat_section_variable, data="spacetime")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_preserved(self, strat_section_variable):
-        _lims = get_display_limits(strat_section_variable, data="preserved")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_stratigraphy(self, strat_section_variable):
-        _lims = get_display_limits(strat_section_variable, data="stratigraphy")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_badstring(self, strat_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_limits(strat_section_variable, data="badstring")
-
-    def test_ssv_get_display_limits_spacetime(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _ = get_display_limits(stratcube_section_variable, data="spacetime")
-
-    def test_ssv_get_display_limits_preserved(self, stratcube_section_variable):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _ = get_display_limits(stratcube_section_variable, data="preserved")
-
-    def test_ssv_get_display_limits_stratigraphy(self, stratcube_section_variable):
-        _lims = get_display_limits(stratcube_section_variable, data="stratigraphy")
-        assert len(_lims) == 4
-
-    def test_ssv_get_display_limits_badstring(self, stratcube_section_variable):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_limits(stratcube_section_variable, data="badstring")
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_limits(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _lims = get_display_limits(dsv, data=data)
+            assert len(_lims) == 4
+            return
+        _expect_raise(outcome, match, lambda: get_display_limits(dsv, data=data))
 
 
 class TestColorMapFunctions:
@@ -603,7 +499,7 @@ class TestScaleLightness:
             assert darker_red[0] == pytest.approx(scale)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestShowHistograms:
     locs = [0.25, 1, 0.5, 4, 2]
     scales = [0.1, 0.25, 0.4, 0.5, 0.1]
@@ -665,7 +561,7 @@ class TestShowHistograms:
             show_histograms(*sets, sets=[0, 1], ax=ax)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestAerialView:
     """These are just "does it work" tests."""
 
@@ -699,7 +595,7 @@ class TestAerialView:
         plt.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.mark.skip_windows_tcl
 class TestOverlaySparseArray:
     """These are just "does it work" tests."""
 

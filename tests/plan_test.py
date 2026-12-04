@@ -1,4 +1,3 @@
-import sys
 import unittest.mock as mock
 
 import matplotlib.pyplot as plt
@@ -223,7 +222,7 @@ class TestPlanform:
         assert np.all(plnfrm2["time"] == golfcubestrat["time"][plnfrm2.idx, :, :])
         assert np.all(plnfrm3["time"] == golfstrat["time"][plnfrm3.idx, :, :])
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_Planform_private_show(self):
         """Doesn't actually check the plots,
         just checks that the function runs.
@@ -260,7 +259,7 @@ class TestPlanform:
         plnfrm._show(_field, ax=ax, cmap="cividis")
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_Planform_public_show(self):
         golfcube = golf_sandsuet()
         plnfrm = Planform(golfcube, idx=-1)
@@ -340,7 +339,7 @@ class TestOpeningAnglePlanform:
         with pytest.raises(TypeError):
             OpeningAnglePlanform(golf_cube["eta"][-1, :, :].data)
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+    @pytest.mark.skip_windows_tcl
     def test_show_and_errors(self, golf_cube):
         oap = OpeningAnglePlanform.from_elevation_data(
             golf_cube["eta"][-1, :, :], elevation_threshold=0
@@ -524,12 +523,18 @@ class TestShorelineRoughnessArea:
 
     def test_golf_defaults(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
+        rgh_0 = compute_shoreline_roughness_area(
+            shore_mask_from_oap, land_mask_from_oap
+        )
         assert rgh_0 > 0
 
-    def test_golf_defaults_same_with_xarray(self, shore_mask_from_oap, land_mask_from_oap):
+    def test_golf_defaults_same_with_xarray(
+        self, shore_mask_from_oap, land_mask_from_oap
+    ):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
+        rgh_0 = compute_shoreline_roughness_area(
+            shore_mask_from_oap, land_mask_from_oap
+        )
         # following line is an xarray as input
         _xr = shore_mask_from_oap.mask
         assert isinstance(_xr, xr.core.dataarray.DataArray)
@@ -538,7 +543,9 @@ class TestShorelineRoughnessArea:
 
     def test_golf_calculate_length(self, shore_mask_from_oap, land_mask_from_oap):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_area(shore_mask_from_oap, land_mask_from_oap)
+        rgh_0 = compute_shoreline_roughness_area(
+            shore_mask_from_oap, land_mask_from_oap
+        )
         rgh_1 = compute_shoreline_roughness_area(
             shore_mask_from_oap, land_mask_from_oap, calculate_length=True, start=(0, 0)
         )
@@ -661,7 +668,9 @@ class TestShorelineRoughnessRadius:
 
     def test_golf_origin(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(
+            shore_mask_from_oap, origin=golf_origin
+        )
         assert rgh_0 > 0
         # check that it is actually doing something different when given the origin?
         rgh_1 = compute_shoreline_roughness_radius(shore_mask_from_oap)
@@ -669,7 +678,9 @@ class TestShorelineRoughnessRadius:
 
     def test_golf_origin_same_with_xarray(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(
+            shore_mask_from_oap, origin=golf_origin
+        )
         # following line is an xarray as input
         _xr = shore_mask_from_oap.mask
         assert isinstance(_xr, xr.core.dataarray.DataArray)
@@ -678,7 +689,9 @@ class TestShorelineRoughnessRadius:
 
     def test_golf_origin_calculate_length(self, shore_mask_from_oap, golf_origin):
         # test it with default options
-        rgh_0 = compute_shoreline_roughness_radius(shore_mask_from_oap, origin=golf_origin)
+        rgh_0 = compute_shoreline_roughness_radius(
+            shore_mask_from_oap, origin=golf_origin
+        )
         rgh_1 = compute_shoreline_roughness_radius(
             shore_mask_from_oap, calculate_length=True, start=(0, 0), origin=golf_origin
         )
@@ -914,9 +927,7 @@ class TestComputeShorelineRadius:
     def test_defaults_empty_domain_actual_origin(self, shore_mask_initial, golf_origin):
         # use initial "empty" domain, has no land beyond L0, returns nans
         with pytest.warns(UserWarning, match=r"No shoreline identified.*"):
-            mean, std = compute_shoreline_radius(
-                shore_mask_initial, origin=golf_origin
-            )
+            mean, std = compute_shoreline_radius(shore_mask_initial, origin=golf_origin)
         assert np.isnan(mean)
         assert np.isnan(std)
 
@@ -1117,7 +1128,9 @@ class TestComputeChannelDepth:
         assert s1 == s2
         assert len(w) == 4
 
-    def test_depths_example_thalweg(self, channel_mask_last, circular_section, golf_cube):
+    def test_depths_example_thalweg(
+        self, channel_mask_last, circular_section, golf_cube
+    ):
         """Get mean and std from example.
 
         This test does not actually test the computation, just that something
@@ -1168,18 +1181,14 @@ class TestComputeSurfaceDepositTime:
 
         # test that cannot be above idx
         half_idx = golf_cube.shape[0] // 2
-        sfc_date_half = compute_surface_deposit_time(
-            golf_cube, surface_idx=half_idx
-        )
+        sfc_date_half = compute_surface_deposit_time(golf_cube, surface_idx=half_idx)
         assert np.max(sfc_date_half) <= half_idx
         assert np.max(sfc_date_m1) <= golf_cube.shape[0]
 
     def test_with_diff_stasis_tol(self, golf_cube):
         with pytest.raises(ValueError):
             # cannot be tol 0
-            _ = compute_surface_deposit_time(
-                golf_cube, surface_idx=-1, stasis_tol=0
-            )
+            _ = compute_surface_deposit_time(golf_cube, surface_idx=-1, stasis_tol=0)
         sfc_date_tol_000 = compute_surface_deposit_time(
             golf_cube, surface_idx=-1, stasis_tol=1e-16
         )

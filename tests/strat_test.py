@@ -17,7 +17,6 @@ from sandplover.strat import compute_net_to_gross
 from sandplover.strat import compute_sedimentograph
 from sandplover.strat import compute_thickness_surfaces
 
-
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
@@ -570,9 +569,7 @@ class TestComputeThicknessSurfaces:
 class TestComputeSedimentograph:
     def test_two_bins(self, golf_strat, golf_eta):
         background = golf_strat.Z < np.min(golf_eta.data, axis=0)
-        s, r, b = compute_sedimentograph(
-            golf_strat["sandfrac"], background=background
-        )
+        s, r, b = compute_sedimentograph(golf_strat["sandfrac"], background=background)
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
         assert s.shape[0] == 10  # default is 10 sections
         assert s.shape[1] == 2  # default is 2 bins

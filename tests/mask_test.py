@@ -46,12 +46,16 @@ def golf_eta_last(golf_cube):
 
 @pytest.fixture(scope="module")
 def oap_0(golf_eta_last):
-    return OpeningAnglePlanform.from_elevation_data(golf_eta_last, elevation_threshold=0)
+    return OpeningAnglePlanform.from_elevation_data(
+        golf_eta_last, elevation_threshold=0
+    )
 
 
 @pytest.fixture(scope="module")
 def oap_05(golf_eta_last):
-    return OpeningAnglePlanform.from_elevation_data(golf_eta_last, elevation_threshold=0.5)
+    return OpeningAnglePlanform.from_elevation_data(
+        golf_eta_last, elevation_threshold=0.5
+    )
 
 
 @pytest.fixture(scope="module")
@@ -64,6 +68,45 @@ def mpm_0(golf_eta_last):
 @pytest.fixture
 def elevation_mask(golf_eta_last):
     return ElevationMask(golf_eta_last, elevation_threshold=0)
+
+
+# concrete mask classes paired with their ``mask_type`` string. ``from_array`` is
+# inherited from `BaseMask`, so its behaviour is identical across every subclass.
+_FROM_ARRAY_MASKS = [
+    (ShorelineMask, "shoreline"),
+    (ElevationMask, "elevation"),
+    (FlowMask, "flow"),
+    (LandMask, "land"),
+    (WetMask, "wet"),
+    (ChannelMask, "channel"),
+    (EdgeMask, "edge"),
+    (CenterlineMask, "centerline"),
+]
+
+
+class TestStaticFromArray:
+    """``from_array`` behaves identically across every concrete mask class."""
+
+    @pytest.mark.parametrize("mask_class,mask_type", _FROM_ARRAY_MASKS)
+    def test_static_from_array(self, mask_class, mask_type):
+        """from_array() builds a mask with the right type and boolean _mask."""
+        _arr = np.ones((100, 200))
+        _arr[50:55, :] = 0
+
+        mask = mask_class.from_array(_arr)
+        assert mask.mask_type == mask_type
+        assert mask._input_flag is None
+        assert np.all(mask._mask == _arr)
+
+        _arr2 = np.random.uniform(size=(100, 200))
+        _arr2_bool = _arr2.astype(bool)
+
+        assert _arr2.dtype == float
+
+        mask2 = mask_class.from_array(_arr2)
+        assert mask2.mask_type == mask_type
+        assert mask2._input_flag is None
+        assert np.all(mask2._mask == _arr2_bool)
 
 
 @mock.patch.multiple(BaseMask, __abstractmethods__=set())
@@ -387,29 +430,6 @@ class TestShorelineMask:
 
         assert np.all(shoremask._mask == mfem._mask)
 
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        shoremask = ShorelineMask.from_array(_arr)
-        # make assertions
-        assert shoremask.mask_type == "shoreline"
-        assert shoremask._input_flag is None
-        assert np.all(shoremask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        shoremask2 = ShorelineMask.from_array(_arr2)
-        # make assertions
-        assert shoremask2.mask_type == "shoreline"
-        assert shoremask2._input_flag is None
-        assert np.all(shoremask2._mask == _arr2_bool)
-
 
 class TestElevationMask:
     """Tests associated with the LandMask class."""
@@ -508,29 +528,6 @@ class TestElevationMask:
         _third = elevationmask.shape[1] // 3  # limit to left of inlet
         assert np.all(elevationmask._mask[:_row, :_third] == 1)
         assert np.all(elevationmask._mask[_row:, :] == 0)
-
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        elevmask = ElevationMask.from_array(_arr)
-        # make assertions
-        assert elevmask.mask_type == "elevation"
-        assert elevmask._input_flag is None
-        assert np.all(elevmask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        elevmask2 = ElevationMask.from_array(_arr2)
-        # make assertions
-        assert elevmask2.mask_type == "elevation"
-        assert elevmask2._input_flag is None
-        assert np.all(elevmask2._mask == _arr2_bool)
 
 
 class TestFlowMask:
@@ -663,29 +660,6 @@ class TestFlowMask:
         )  # some high flow in first row, because of inlet
         assert flowmask.mask_type == "flow"
 
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        flowmask = FlowMask.from_array(_arr)
-        # make assertions
-        assert flowmask.mask_type == "flow"
-        assert flowmask._input_flag is None
-        assert np.all(flowmask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        flowmask2 = FlowMask.from_array(_arr2)
-        # make assertions
-        assert flowmask2.mask_type == "flow"
-        assert flowmask2._input_flag is None
-        assert np.all(flowmask2._mask == _arr2_bool)
-
 
 class TestLandMask:
     """Tests associated with the LandMask class."""
@@ -752,9 +726,7 @@ class TestLandMask:
         """
         # define the mask
         landmask_default = LandMask(golf_eta_last, elevation_threshold=0)
-        landmask = LandMask(
-            golf_eta_last, elevation_threshold=0, contour_threshold=45
-        )
+        landmask = LandMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
         # make assertions
         assert landmask.contour_threshold == 45
         assert not np.all(landmask_default == landmask)
@@ -844,28 +816,6 @@ class TestLandMask:
         with pytest.raises(TypeError):
             LandMask(golf_eta_last, elevation_threshold=0.0, method="invalid")
 
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        landmask = LandMask.from_array(_arr)
-        # make assertions
-        assert landmask.mask_type == "land"
-        assert landmask._input_flag is None
-        assert np.all(landmask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        landmask2 = LandMask.from_array(_arr2)
-        # make assertions
-        assert landmask2.mask_type == "land"
-        assert landmask2._input_flag is None
-        assert np.all(landmask2._mask == _arr2_bool)
-
 
 class TestWetMask:
     """Tests associated with the WetMask class."""
@@ -928,9 +878,7 @@ class TestWetMask:
         """
         # define the mask
         wetmask_default = WetMask(golf_eta_last, elevation_threshold=0)
-        wetmask = WetMask(
-            golf_eta_last, elevation_threshold=0, contour_threshold=45
-        )
+        wetmask = WetMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
         # make assertions
         assert not np.all(wetmask_default == wetmask)
         assert np.sum(wetmask.integer_mask) < np.sum(wetmask_default.integer_mask)
@@ -981,7 +929,9 @@ class TestWetMask:
         assert np.all(wetmask._mask == mfem._mask)
         assert np.sum(wetmask_05.integer_mask) < np.sum(wetmask.integer_mask)
 
-    def test_static_from_masks_ElevationMask_LandMask(self, golf_eta_last, elevation_mask):
+    def test_static_from_masks_ElevationMask_LandMask(
+        self, golf_eta_last, elevation_mask
+    ):
         landmask = LandMask(golf_eta_last, elevation_threshold=0)
         mfem = WetMask.from_masks(elevation_mask, landmask)
 
@@ -989,30 +939,6 @@ class TestWetMask:
 
         assert np.all(wetmask_0._mask == mfem._mask)
         assert np.sum(wetmask_0.integer_mask) == np.sum(mfem.integer_mask)
-
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        wetmask = WetMask.from_array(_arr)
-        # make assertions
-        assert wetmask.mask_type == "wet"
-        assert wetmask._input_flag is None
-        assert np.all(wetmask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-        assert _arr2_bool.dtype == bool
-
-        wetmask2 = WetMask.from_array(_arr2)
-        # make assertions
-        assert wetmask2.mask_type == "wet"
-        assert wetmask2._input_flag is None
-        assert np.all(wetmask2._mask == _arr2_bool)
 
 
 class TestChannelMask:
@@ -1032,7 +958,9 @@ class TestChannelMask:
         assert channelmask.mask_type == "channel"
         assert channelmask._mask.dtype == bool
 
-    def test_default_vals_array_needs_elevation_threshold(self, golf_eta_last, golf_cube):
+    def test_default_vals_array_needs_elevation_threshold(
+        self, golf_eta_last, golf_cube
+    ):
         """Test that instantiation works for an array."""
         # define the mask
         with pytest.raises(TypeError, match=r".* missing 1 .*"):
@@ -1139,7 +1067,9 @@ class TestChannelMask:
         ):
             _ = ChannelMask.from_Planform(oap_0)
 
-    def test_static_from_OAP_and_FlowMask(self, golf_eta_last, golf_cube, oap_0, oap_05):
+    def test_static_from_OAP_and_FlowMask(
+        self, golf_eta_last, golf_cube, oap_0, oap_05
+    ):
         """
         Test combinations to ensure that arguments passed to array instant
         match the arguments passed to the independ FlowMask and OAP
@@ -1185,9 +1115,7 @@ class TestChannelMask:
         assert np.all(channelmask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(
-        self, golf_eta_last, golf_cube, oap_0
-    ):
+    def test_static_from_mask_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
         channelmask_comp = ChannelMask(
             golf_eta_last,
             golf_cube["velocity"][-1, :, :],
@@ -1204,9 +1132,7 @@ class TestChannelMask:
         assert np.all(mfem._mask == mfem2._mask)
         assert isinstance(channelmask_comp._mask, xr.core.dataarray.DataArray)
 
-    def test_static_from_masks_LandMask_FlowMask(
-        self, golf_eta_last, golf_cube, oap_0
-    ):
+    def test_static_from_masks_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
         channelmask_comp = ChannelMask(
             golf_eta_last,
             golf_cube["velocity"][-1, :, :],
@@ -1231,29 +1157,6 @@ class TestChannelMask:
         landmask = LandMask.from_Planform(oap_0)
         with pytest.raises(TypeError):
             ChannelMask.from_mask(wetmask, landmask)
-
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        channelmask = ChannelMask.from_array(_arr)
-        # make assertions
-        assert channelmask.mask_type == "channel"
-        assert channelmask._input_flag is None
-        assert np.all(channelmask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        channelmask2 = ChannelMask.from_array(_arr2)
-        # make assertions
-        assert channelmask2.mask_type == "channel"
-        assert channelmask2._input_flag is None
-        assert np.all(channelmask2._mask == _arr2_bool)
 
 
 class TestEdgeMask:
@@ -1311,9 +1214,7 @@ class TestEdgeMask:
         """
         # define the mask
         edgemask_default = EdgeMask(golf_eta_last, elevation_threshold=0)
-        edgemask = EdgeMask(
-            golf_eta_last, elevation_threshold=0, contour_threshold=45
-        )
+        edgemask = EdgeMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
         # make assertions
         assert not np.all(edgemask_default == edgemask)
         assert np.sum(edgemask.integer_mask) != np.sum(edgemask_default.integer_mask)
@@ -1373,29 +1274,6 @@ class TestEdgeMask:
 
         assert np.all(edgemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
-
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        edgemask = EdgeMask.from_array(_arr)
-        # make assertions
-        assert edgemask.mask_type == "edge"
-        assert edgemask._input_flag is None
-        assert np.all(edgemask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        edgemask2 = EdgeMask.from_array(_arr2)
-        # make assertions
-        assert edgemask2.mask_type == "edge"
-        assert edgemask2._input_flag is None
-        assert np.all(edgemask2._mask == _arr2_bool)
 
 
 class TestCenterlineMask:
@@ -1569,9 +1447,7 @@ class TestCenterlineMask:
         assert np.all(centerlinemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(
-        self, golf_eta_last, golf_cube, oap_0
-    ):
+    def test_static_from_mask_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
         centerlinemask_comp = CenterlineMask(
             golf_eta_last,
             golf_cube["velocity"][-1, :, :],
@@ -1586,29 +1462,6 @@ class TestCenterlineMask:
 
         assert np.all(centerlinemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
-
-    def test_static_from_array(self):
-        """Test that instantiation works for an array."""
-        # define the mask
-        _arr = np.ones((100, 200))
-        _arr[50:55, :] = 0
-
-        centerlinemask = CenterlineMask.from_array(_arr)
-        # make assertions
-        assert centerlinemask.mask_type == "centerline"
-        assert centerlinemask._input_flag is None
-        assert np.all(centerlinemask._mask == _arr)
-
-        _arr2 = np.random.uniform(size=(100, 200))
-        _arr2_bool = _arr2.astype(bool)
-
-        assert _arr2.dtype == float
-
-        centerlinemask2 = CenterlineMask.from_array(_arr2)
-        # make assertions
-        assert centerlinemask2.mask_type == "centerline"
-        assert centerlinemask2._input_flag is None
-        assert np.all(centerlinemask2._mask == _arr2_bool)
 
     @pytest.mark.xfail(raises=ImportError, reason="rivamap is not installed.")
     def test_rivamap_array(self, golf_cube, golf_eta_last):
@@ -1817,10 +1670,7 @@ class TestDepositMask:
 
         # make assertions
         assert depositmask._elevation_tolerance == 0.1  # check default
-        assert (
-            depositmask._mask.data.sum()
-            == (golf_eta_last > compval).data.sum()
-        )
+        assert depositmask._mask.data.sum() == (golf_eta_last > compval).data.sum()
 
         assert depositmask._input_flag == "array"
         assert depositmask.mask_type == "deposit"
@@ -1855,10 +1705,7 @@ class TestDepositMask:
 
         compval = -1 + depositmask._elevation_tolerance
 
-        assert (
-            depositmask._mask.data.sum()
-            == (golf_eta_last > compval).data.sum()
-        )
+        assert depositmask._mask.data.sum() == (golf_eta_last > compval).data.sum()
         assert depositmask._elevation_tolerance == 0.1  # check default
 
         assert depositmask._input_flag == "array"

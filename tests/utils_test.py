@@ -38,16 +38,16 @@ class TestLineToCells:
         [
             (10, 40, 50, 40, 41, False),  # flat inputs
             (40, 10, 40, 70, 61, False),  # vert inputs
-            (10, 10, 60, 92, 83, True),   # quadrantI_angle_inputs
-            (80, 20, 40, 50, 41, True),   # quadrantII_angle_inputs
-            (80, 70, 40, 40, 41, True),   # quadrantIII_angle_inputs
-            (10, 80, 60, 30, 51, True),   # quadrantIV_angle_inputs
+            (10, 10, 60, 92, 83, True),  # quadrantI_angle_inputs
+            (80, 20, 40, 50, 41, True),  # quadrantII_angle_inputs
+            (80, 70, 40, 40, 41, True),  # quadrantIII_angle_inputs
+            (10, 80, 60, 30, 51, True),  # quadrantIV_angle_inputs
         ],
     )
     def test_line_to_cells_input_format_equivalence(
         self, x0, y0, x1, y1, expected_len, check_endpoints
     ):
-        """Test that line_to_cells accepts multiple input formats and validates endpoints."""
+        """line_to_cells accepts multiple input formats and validates endpoints."""
         ret1 = line_to_cells(np.array([[x0, y0], [x1, y1]]))
         ret2 = line_to_cells((x0, y0), (x1, y1))
         ret3 = line_to_cells(x0, y0, x1, y1)
@@ -81,9 +81,7 @@ def ch_abandon_data():
         chmap[i, :, :] = chmap[i - 1, :, :].copy()
         chmap[i, -1 * i, 1] = 0
         chmap[i, -1 * i, 2] = 1
-    return calculate_channel_abandonment(
-        chmap, basevalues_idx=[0], window_idx=5
-    )
+    return calculate_channel_abandonment(chmap, basevalues_idx=[0], window_idx=5)
 
 
 def test_linear_fit(ch_abandon_data):
