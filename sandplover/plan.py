@@ -3363,6 +3363,13 @@ def _compute_surface_deposit_time_from_etas(etas, stasis_tol=0.01):
     return sfc_date
 
 
+def _as_2d_array(obj, dtype):
+    """Unwrap a `Mask`, `DataArray` or array-like into a numpy array."""
+    if isinstance(obj, BaseMask):
+        obj = obj.mask
+    return np.asarray(getattr(obj, "values", obj), dtype=dtype)
+
+
 def compute_channel_slope(
     channelmask,
     elevation_data,
@@ -3373,6 +3380,9 @@ def compute_channel_slope(
     depth_alpha=1.0,
     pixel_size=None,
     return_details=False,
+    inlet_radius=5,
+    shoreline_dilation=3,
+    min_outlet_fraction=0.25,
 ):
     """Compute main-stem channel bed slope along a depth-weighted Dijkstra path.
 
@@ -3383,6 +3393,10 @@ def compute_channel_slope(
     (``shorelinemask``, excluding the inlet neighborhood), and fits a linear
     regression of bed elevation against along-channel distance.
 
+    The path ends at whichever eligible shoreline pixel is cheapest to reach,
+    which is not necessarily the longest or most prominent channel. Inspect
+    ``path_coords`` (with ``return_details=True``) to check the path used.
+
     .. note::
 
         If plain ``numpy.ndarray`` inputs are passed without ``pixel_size``,
@@ -3391,18 +3405,20 @@ def compute_channel_slope(
 
     Parameters
     ----------
-    channelmask : :obj:`~sandplover.mask.ChannelMask`, :obj:`xarray.DataArray`, or :obj:`ndarray`
+    channelmask : ChannelMask, DataArray, or ndarray
         Binary 2D channel mask.
     elevation_data : :obj:`xarray.DataArray` or :obj:`ndarray`
         2D bed elevation field with the same spatial shape as ``channelmask``.
     depth_data : :obj:`xarray.DataArray` or :obj:`ndarray`
         2D water depth field used to weight edge cost by
-        ``d_m / h_mean**depth_alpha``.
-    shorelinemask : :obj:`~sandplover.mask.ShorelineMask`, :obj:`xarray.DataArray`, or :obj:`ndarray`
+        ``d_m / h_mean**depth_alpha``. Non-finite values are ignored: the edge
+        takes the depth of its other pixel, or the minimum depth if both are
+        non-finite.
+    shorelinemask : ShorelineMask, DataArray, or ndarray
         Binary 2D delta shoreline mask used to identify outlet candidates.
     origin : tuple of (int, int)
         Approximate inlet location in ``(row, col)`` array index coordinates.
-    landmask : :obj:`~sandplover.mask.LandMask`, :obj:`xarray.DataArray`, or :obj:`ndarray`, optional
+    landmask : LandMask, DataArray, or ndarray, optional
         Binary 2D subaerial land mask used to restrict the channel centerline.
     depth_alpha : float, optional
         Exponent on edge-mean water depth in ``d_m / h_mean**depth_alpha``.
@@ -3412,8 +3428,21 @@ def compute_channel_slope(
         omitted, or ``(1.0, 1.0)`` for plain ``ndarray`` inputs.
     return_details : bool, optional
         If True, returns ``(abs_slope, details)`` where ``details`` is a dict
-        containing ``path_coords``, ``s``, ``eta_path``, ``mean_slope``,
-        ``b_fit``, ``max_dist``, ``n_pts``, and ``pixel_spacing``.
+        containing ``ok``, ``abs_slope``, ``path_coords``, ``s``,
+        ``eta_path``, ``mean_slope``, ``b_fit``, ``max_dist``, ``n_pts``, and
+        ``pixel_spacing``. ``ok`` is False if no slope could be computed.
+    inlet_radius : float, optional
+        Radius around ``origin``, in pixels, within which centerline pixels
+        are used as path starting points. Also the lower limit on the distance
+        from the inlet to an outlet. If no centerline pixel lies within this
+        radius, a warning is raised and the nearest one is used. Default is 5.
+    shoreline_dilation : int, optional
+        Number of binary dilation iterations applied to ``shorelinemask``
+        before intersecting it with the centerline. Default is 3.
+    min_outlet_fraction : float, optional
+        Outlets must be farther from the inlet than this fraction of the
+        largest radial distance of any connected centerline pixel. Default is
+        0.25.
 
     Returns
     -------
@@ -3427,45 +3456,11 @@ def compute_channel_slope(
     compute_topset_slope : Radial topset slope across subaerial delta.
     compute_channel_depth : Channel depth along a section.
     """
-    ch_arr = np.asarray(
-        (
-            channelmask.mask.values
-            if hasattr(channelmask, "mask")
-            else (channelmask.values if hasattr(channelmask, "values") else channelmask)
-        ),
-        dtype=bool,
-    )
-    eta_arr = np.asarray(
-        elevation_data.values if hasattr(elevation_data, "values") else elevation_data,
-        dtype=float,
-    )
-    depth_arr = np.asarray(
-        depth_data.values if hasattr(depth_data, "values") else depth_data,
-        dtype=float,
-    )
-    shore_arr = np.asarray(
-        (
-            shorelinemask.mask.values
-            if hasattr(shorelinemask, "mask")
-            else (
-                shorelinemask.values
-                if hasattr(shorelinemask, "values")
-                else shorelinemask
-            )
-        ),
-        dtype=bool,
-    )
-    if landmask is not None:
-        land_arr = np.asarray(
-            (
-                landmask.mask.values
-                if hasattr(landmask, "mask")
-                else (landmask.values if hasattr(landmask, "values") else landmask)
-            ),
-            dtype=bool,
-        )
-    else:
-        land_arr = None
+    ch_arr = _as_2d_array(channelmask, bool)
+    eta_arr = _as_2d_array(elevation_data, float)
+    depth_arr = _as_2d_array(depth_data, float)
+    shore_arr = _as_2d_array(shorelinemask, bool)
+    land_arr = None if landmask is None else _as_2d_array(landmask, bool)
 
     dy, dx = 1.0, 1.0
     if pixel_size is not None:
@@ -3477,7 +3472,7 @@ def compute_channel_slope(
             dx = float(pixel_size[1])
     else:
         for obj in (elevation_data, channelmask, depth_data):
-            target = obj.mask if hasattr(obj, "mask") else obj
+            target = obj.mask if isinstance(obj, BaseMask) else obj
             if (
                 hasattr(target, "dims")
                 and hasattr(target, "coords")
@@ -3531,33 +3526,43 @@ def compute_channel_slope(
     med_d = float(np.nanmedian(in_ch)) if len(in_ch) > 0 else 1.0
     min_depth = max(0.05 * med_d, 1e-6)
 
-    coord_to_idx = {tuple(pt): i for i, pt in enumerate(skel_coords)}
+    # node index of each centerline pixel; -1 elsewhere, including a 1-px border
+    node_id = np.full((skel_m.shape[0] + 2, skel_m.shape[1] + 2), -1, dtype=int)
+    node_id[skel_coords[:, 0] + 1, skel_coords[:, 1] + 1] = np.arange(n_pts)
+    node_depth = depth_arr[skel_coords[:, 0], skel_coords[:, 1]]
+    node_depth = np.where(np.isfinite(node_depth), node_depth, np.nan)
+
     row_ind, col_ind, weights = [], [], []
-    for i, (r, c) in enumerate(skel_coords):
-        for dr in (-1, 0, 1):
-            for dc in (-1, 0, 1):
-                if dr == 0 and dc == 0:
-                    continue
-                j = coord_to_idx.get((r + dr, c + dc))
-                if j is not None:
-                    d_m = float(np.hypot(dr * dy, dc * dx))
-                    r2, c2 = skel_coords[j]
-                    d_mean = max(
-                        0.5 * (float(depth_arr[r, c]) + float(depth_arr[r2, c2])),
-                        min_depth,
-                    )
-                    row_ind.append(i)
-                    col_ind.append(j)
-                    weights.append(d_m / (d_mean**depth_alpha))
+    for dr, dc in [(i, j) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]:
+        neighbor = node_id[skel_coords[:, 0] + 1 + dr, skel_coords[:, 1] + 1 + dc]
+        i = np.flatnonzero(neighbor >= 0)
+        j = neighbor[i]
+        # a missing depth takes the value from the other end of the edge
+        h_i = np.where(np.isnan(node_depth[i]), node_depth[j], node_depth[i])
+        h_j = np.where(np.isnan(node_depth[j]), node_depth[i], node_depth[j])
+        d_mean = np.fmax(0.5 * (h_i + h_j), min_depth)  # min_depth if both NaN
+        row_ind.append(i)
+        col_ind.append(j)
+        weights.append(np.hypot(dr * dy, dc * dx) / d_mean**depth_alpha)
+    row_ind = np.concatenate(row_ind)
+    col_ind = np.concatenate(col_ind)
+    weights = np.concatenate(weights)
 
     r0, c0 = float(origin[0]), float(origin[1])
-    rad_m = 5.0 * max(dy, dx)
+    rad_m = float(inlet_radius) * max(dy, dx)
     dist_to_origin = np.hypot(
         (skel_coords[:, 0] - r0) * dy, (skel_coords[:, 1] - c0) * dx
     )
     inlet_indices = np.where(dist_to_origin <= rad_m)[0].tolist()
     if not inlet_indices:
-        inlet_indices = [int(np.argmin(dist_to_origin))]
+        nearest = int(np.argmin(dist_to_origin))
+        warnings.warn(
+            f"No channel centerline pixel within {inlet_radius} pixels of origin; "
+            f"starting from the nearest one, at {tuple(skel_coords[nearest])}.",
+            category=UserWarning,
+            stacklevel=2,
+        )
+        inlet_indices = [nearest]
 
     inlet_center = np.mean(skel_coords[inlet_indices], axis=0)
     radial_dist = np.hypot(
@@ -3566,16 +3571,13 @@ def compute_channel_slope(
     )
 
     adj = csr_matrix((weights, (row_ind, col_ind)), shape=(n_pts, n_pts))
-    dist_matrix, pred = dijkstra(
-        csgraph=adj, directed=False, indices=inlet_indices, return_predecessors=True
+    min_cost, pred, _ = dijkstra(
+        csgraph=adj,
+        directed=False,
+        indices=inlet_indices,
+        return_predecessors=True,
+        min_only=True,
     )
-    if dist_matrix.ndim == 1:
-        dist_matrix = dist_matrix[np.newaxis, :]
-        pred = pred[np.newaxis, :]
-
-    filled = np.where(np.isfinite(dist_matrix), dist_matrix, np.inf)
-    min_cost = np.min(filled, axis=0)
-    src_for_node = np.argmin(filled, axis=0)
     finite = np.isfinite(min_cost)
     if finite.sum() < 2:
         warnings.warn(
@@ -3587,13 +3589,19 @@ def compute_channel_slope(
             return np.nan, empty_details
         return np.nan
 
-    min_outlet_dist = max(5.0 * max(dy, dx), 0.25 * float(radial_dist[finite].max()))
-    shore_dilated = binary_dilation(shore_arr, iterations=3)
+    min_outlet_dist = max(rad_m, min_outlet_fraction * float(radial_dist[finite].max()))
+    # binary_dilation repeats until convergence if iterations < 1
+    shore_dilated = (
+        binary_dilation(shore_arr, iterations=shoreline_dilation)
+        if shoreline_dilation > 0
+        else shore_arr
+    )
     intersect = finite & shore_dilated[skel_coords[:, 0], skel_coords[:, 1]]
     downstream_candidates = np.where(intersect & (radial_dist > min_outlet_dist))[0]
     if len(downstream_candidates) == 0:
         warnings.warn(
-            "No reachable shoreline-intersecting centerline pixels found; returning np.nan.",
+            "No reachable shoreline-intersecting centerline pixels found; "
+            "returning np.nan.",
             category=UserWarning,
             stacklevel=2,
         )
@@ -3603,11 +3611,10 @@ def compute_channel_slope(
 
     far = int(downstream_candidates[np.argmin(min_cost[downstream_candidates])])
 
-    pred_row = pred[int(src_for_node[far])]
     path, node = [], far
     while node >= 0:
         path.append(node)
-        node = int(pred_row[node])
+        node = int(pred[node])
     path_coords = skel_coords[path[::-1]]
 
     diffs = np.diff(path_coords, axis=0)
@@ -3617,7 +3624,8 @@ def compute_channel_slope(
     valid = np.isfinite(s) & np.isfinite(eta_path)
     if valid.sum() < 2:
         warnings.warn(
-            "Insufficient finite elevation data along main-stem path; returning np.nan.",
+            "Insufficient finite elevation data along main-stem path; "
+            "returning np.nan.",
             category=UserWarning,
             stacklevel=2,
         )
