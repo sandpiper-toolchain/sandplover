@@ -69,9 +69,9 @@ Cubes expose `time_dims`, keep `_time_axes_aligned`, and build `dim0_coords`/`t`
 
 | Phase | Content | Status |
 |---|---|---|
-| 0 | IO relaxation, validation, `NotImplementedError` for unsupported cases, union `t`, experimental warning and docs, guards on Planform/Section/stratigraphy | Implemented on this branch |
-| 1 | Make coordinate-based selection (xarray `.sel`/`.isel`) the mechanism in cube indexing, planforms and sections, with per-variable time dimension mapping | Not started |
-| 2 | Stratigraphy: align variables by coordinate matching via xarray rather than by index | Not started |
+| 0 | IO relaxation, validation, `NotImplementedError` for unsupported cases, union `t`, experimental warning and docs, guards on Planform/Section/stratigraphy | Implemented (PR 1 of the stack) |
+| 1 | Coordinate-based selection (xarray `.sel`) in planforms and sections: `BaseCube.time_dim_of`, `BaseCube.sel_time`, `Planform(t=, method=, tolerance=)`, per-variable sections | Implemented (PR 2 of the stack) |
+| 2 | Stratigraphy: `StratigraphyCube` aligns variables by time coordinate (xarray/pandas nearest indexer, `method`, `tolerance`); `DataCube` strat information only for variables on the strat time axis | Implemented (PR 3 of the stack) |
 
 ## 6. Open questions
 

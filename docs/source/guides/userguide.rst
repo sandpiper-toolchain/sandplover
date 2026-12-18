@@ -174,7 +174,10 @@ For these datasets:
   With ``Planform(idx=...)``, ``idx`` is a position along the union time axis :obj:`~sandplover.cube.DataCube.t`, which is converted to a time.
 * A `Section` returns each variable along its own time dimension, with its own time coordinates.
   The :meth:`~sandplover.cube.BaseCube.sel_time` method of the cube does the same selection as the `Planform`, for a single variable.
-* Stratigraphy is not yet supported for these cubes, and raises ``NotImplementedError``.
+* Stratigraphy is computed from one variable (e.g., ``eta``), on that variable's time dimension.
+  A `StratigraphyCube` places every other variable into that stratigraphy by matching *time coordinates*, not positions: the time of each preserved voxel is matched to the time coordinates of the variable with xarray, using ``method="nearest"`` by default.
+  Pass ``tolerance=`` to `StratigraphyCube` to leave voxels empty (``nan``) where no sample of a variable is close enough in time.
+  On a `DataCube`, preservation (``strat``) information is only attached to variables on the time dimension that stratigraphy was computed from.
 * Only time dimensions may differ between variables.
   Datasets with unaligned spatial coordinates, or with four-dimensional variables, raise ``NotImplementedError``.
 

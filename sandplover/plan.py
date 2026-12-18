@@ -313,14 +313,26 @@ class Planform(BasePlanform):
         if isinstance(self.cube, DataCube) and not self.cube._time_axes_aligned:
             # multiple time dimensions: select by coordinate, on the time
             # dimension of this variable
+            _tdim = self.cube.time_dim_of(var)
             _xrDA = self.cube.sel_time(
                 var, self._time_value, method=self._method, tolerance=self._tolerance
             )
+            # preservation is only known along the time axis of the variable
+            # that the stratigraphy was computed from
+            _knows = (
+                self.cube._knows_stratigraphy and _tdim == self.cube._strat_time_dim
+            )
             _xrDA.attrs = {
                 "slicetype": "data_planform",
-                "knows_stratigraphy": False,
+                "knows_stratigraphy": _knows,
                 "knows_spacetime": True,
             }
+            if _knows:
+                _sidx = int(self.cube._strat_time_index(_xrDA[_tdim].item()))
+                _xrDA.strat.add_information(
+                    _psvd_mask=self.cube.strat_attr.psvd_idx[_sidx, :, :],
+                    _strat_attr=self.cube.strat_attr("planform", _sidx, None),
+                )
             return _xrDA
         elif isinstance(self.cube, DataCube):
             _xrDA = self.cube[var][self._dim0_idx, :, :]

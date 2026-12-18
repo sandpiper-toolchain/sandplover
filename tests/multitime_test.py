@@ -154,14 +154,6 @@ class TestMultiTimeFile:
         assert cube.time_dims == ["time_topo", "time_img"]
         assert cube["wl"].dims == ("time_wl",)
 
-    def test_stratigraphy_not_yet_supported(self, multi_time_file):
-        with pytest.warns(UserWarning):
-            cube = DataCube(multi_time_file)
-        with pytest.raises(NotImplementedError, match="Stratigraphy"):
-            cube.stratigraphy_from("eta")
-        with pytest.raises(NotImplementedError, match="StratigraphyCube"):
-            StratigraphyCube.from_DataCube(cube, "eta", dz=0.1)
-
 
 class TestMultiTimeSelection:
     """Coordinate-based selection on a cube with multiple time dimensions."""
@@ -370,3 +362,134 @@ class TestMultiTimeDictionary:
         data = {"a": np.zeros((3, NY, NX)), "b": np.zeros((7, NY, NX))}
         with pytest.raises(NotImplementedError, match="different shapes"):
             DictionaryIO(data)
+
+
+T_STRAT_TOPO = np.arange(0.0, 361.0, 60.0)
+T_STRAT_IMG = np.arange(0.0, 361.0, 20.0)
+
+
+def _strat_multi_dataset(t_img=T_STRAT_IMG):
+    """Aggrading topography, plus an image variable whose value is its time."""
+    eta = (
+        0.5 * np.arange(len(T_STRAT_TOPO))[:, None, None]
+        + 0.01 * np.arange(NY)[None, :, None]
+        + 0.01 * np.arange(NX)[None, None, :]
+    )
+    return xr.Dataset(
+        {
+            "eta": xr.DataArray(
+                eta,
+                dims=("time_topo", "y", "x"),
+                coords={"time_topo": T_STRAT_TOPO, "y": Y, "x": X},
+            ),
+            "rgb": xr.DataArray(
+                np.broadcast_to(t_img[:, None, None], (len(t_img), NY, NX)).copy(),
+                dims=("time_img", "y", "x"),
+                coords={"time_img": t_img, "y": Y, "x": X},
+            ),
+        }
+    )
+
+
+@pytest.fixture
+def strat_file(tmp_path):
+    p = tmp_path / "strat.nc"
+    _strat_multi_dataset().to_netcdf(p, engine="netcdf4")
+    return str(p)
+
+
+@pytest.fixture
+def strat_datacube(strat_file):
+    with pytest.warns(UserWarning):
+        return DataCube(strat_file)
+
+
+class TestMultiTimeStratigraphy:
+    def test_stratigraphy_from_records_time_axis(self, strat_datacube):
+        strat_datacube.stratigraphy_from("eta", dz=0.25)
+        assert strat_datacube._knows_stratigraphy
+        assert strat_datacube._strat_time_dim == "time_topo"
+        np.testing.assert_array_equal(strat_datacube._strat_time, T_STRAT_TOPO)
+
+    def test_stratigraphy_from_non_time_variable_raises(self, tmp_path):
+        ds = _strat_multi_dataset()
+        ds["mask"] = xr.DataArray(np.ones((NY, NX)), dims=("y", "x"))
+        p = tmp_path / "m.nc"
+        ds.to_netcdf(p, engine="netcdf4")
+        with pytest.warns(UserWarning):
+            cube = DataCube(str(p))
+        with pytest.raises(ValueError, match="not defined along a time"):
+            cube.stratigraphy_from("mask")
+
+    def test_strat_cube_aligns_other_variable_by_time(self, strat_datacube):
+        sc = StratigraphyCube.from_DataCube(strat_datacube, "eta", dz=0.25)
+        t_strat = sc["time"].values
+        rgb = sc["rgb"].values
+        assert sc._time_axes_aligned  # everything is on the shared z axis
+        assert np.isfinite(t_strat).any()
+        # same voxels are filled, and rgb (whose value is its own acquisition
+        # time) carries the same time as the preserved elevation voxel
+        np.testing.assert_array_equal(np.isnan(rgb), np.isnan(t_strat))
+        np.testing.assert_array_equal(rgb[~np.isnan(rgb)], t_strat[~np.isnan(t_strat)])
+
+    def test_strat_cube_nearest_when_times_do_not_coincide(self, tmp_path):
+        t_img = T_STRAT_IMG + 7.0  # no image time equals a topography time
+        p = tmp_path / "off.nc"
+        _strat_multi_dataset(t_img).to_netcdf(p, engine="netcdf4")
+        with pytest.warns(UserWarning):
+            cube = DataCube(str(p))
+        sc = StratigraphyCube.from_DataCube(cube, "eta", dz=0.25)
+        t_strat = sc["time"].values
+        ok = ~np.isnan(t_strat)
+        nearest = t_img[np.abs(t_img[None, :] - t_strat[ok][:, None]).argmin(axis=1)]
+        np.testing.assert_array_equal(sc["rgb"].values[ok], nearest)
+
+    def test_strat_cube_tolerance(self, tmp_path):
+        t_img = T_STRAT_IMG + 7.0
+        p = tmp_path / "tol.nc"
+        _strat_multi_dataset(t_img).to_netcdf(p, engine="netcdf4")
+        with pytest.warns(UserWarning):
+            cube = DataCube(str(p))
+        sc = StratigraphyCube.from_DataCube(cube, "eta", dz=0.25, tolerance=3.0)
+        assert np.isnan(sc["rgb"].values).all()
+        assert np.isfinite(sc["eta"].values).any()
+
+    def test_strat_cube_planform_and_section(self, strat_datacube):
+        sc = StratigraphyCube.from_DataCube(strat_datacube, "eta", dz=0.25)
+        sc.register_planform("p", Planform(idx=2))
+        sc.register_section("s", StrikeSection(distance_idx=1))
+        assert sc.planforms["p"]["rgb"].shape == (NY, NX)
+        assert sc.sections["s"]["rgb"].shape == (sc.H, NX)
+
+    def test_datacube_planform_knows_stratigraphy_only_on_strat_axis(
+        self, strat_datacube
+    ):
+        strat_datacube.stratigraphy_from("eta", dz=0.25)
+        plan = Planform(t=120.0)
+        strat_datacube.register_planform("p", plan)
+        assert plan["eta"].attrs["knows_stratigraphy"] is True
+        assert plan["rgb"].attrs["knows_stratigraphy"] is False
+
+    def test_datacube_section_strat_information(self, strat_datacube):
+        strat_datacube.stratigraphy_from("eta", dz=0.25)
+        sec = StrikeSection(distance_idx=1)
+        strat_datacube.register_section("s", sec)
+        assert sec["eta"].attrs["knows_stratigraphy"] is True
+        assert sec["rgb"].attrs["knows_stratigraphy"] is False
+        strata = sec.strata
+        assert strata.dims == ("time_topo", "s")
+        np.testing.assert_array_equal(strata["time_topo"].values, T_STRAT_TOPO)
+
+    def test_datacube_section_show_with_stratigraphy(self, strat_datacube):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        strat_datacube.stratigraphy_from("eta", dz=0.25)
+        sec = StrikeSection(distance_idx=1)
+        strat_datacube.register_section("s", sec)
+        fig, ax = plt.subplots(1, 2)
+        sec.show("eta", data="preserved", ax=ax[0])
+        sec.show("rgb", data="spacetime", ax=ax[1])
+        plt.close(fig)
