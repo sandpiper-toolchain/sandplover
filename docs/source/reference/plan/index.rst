@@ -52,6 +52,7 @@ Functions
     compute_topset_slope
     compute_channel_width
     compute_channel_depth
+    compute_channel_slope
     compute_surface_deposit_time
     compute_surface_deposit_age
     shaw_opening_angle_method
