@@ -488,6 +488,69 @@ class BaseCube(abc.ABC):
                 "`cube['var'].sel(time_dim=value, method='nearest')`."
             )
 
+    def time_dim_of(self, var):
+        """Name of the time dimension that a variable is defined on.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        Returns
+        -------
+        name : :obj:`str` or `None`
+            The time dimension of ``var``, or `None` if ``var`` is not defined
+            along a time dimension.
+
+        .. warning::
+            Support for multiple time dimensions is experimental.
+        """
+        if var == "time":
+            return self._time_dim_name
+        try:
+            _dims = getattr(self._dataio[var], "dims", ())
+        except (KeyError, ValueError, AttributeError):
+            return None
+        if len(_dims) > 0 and _dims[0] in (*self._time_dims, self._time_dim_name):
+            return _dims[0]
+        return None
+
+    def sel_time(self, var, t, method="nearest", tolerance=None):
+        """Select a variable at a time, on the variable's own time dimension.
+
+        This is a thin wrapper around :meth:`xarray.DataArray.sel`, applied to
+        the time dimension that ``var`` is defined on (see
+        :meth:`time_dim_of`). It is the preferred way to get a time slice of a
+        cube with multiple time dimensions, because each variable can be
+        defined on a different time axis.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        t : scalar
+            Time coordinate value to select.
+
+        method : :obj:`str`, optional
+            Passed to xarray. Default is ``"nearest"``; use `None` to require
+            an exact match.
+
+        tolerance : scalar, optional
+            Maximum distance between ``t`` and the selected coordinate, passed
+            to xarray. If the nearest coordinate is farther away, a
+            `KeyError` is raised. Default is `None` (no limit).
+
+        Returns
+        -------
+        data : :obj:`~xarray.DataArray`
+            The variable at the selected time.
+        """
+        _dim = self.time_dim_of(var)
+        if _dim is None:
+            raise ValueError(f"Variable '{var}' is not defined along a time dimension.")
+        return self[var].sel({_dim: t}, method=method, tolerance=tolerance)
+
     @property
     def dim0_coords(self):
         """Coordinates along the first dimension of `cube`."""

@@ -154,17 +154,126 @@ class TestMultiTimeFile:
         assert cube.time_dims == ["time_topo", "time_img"]
         assert cube["wl"].dims == ("time_wl",)
 
-    def test_unsupported_features_raise(self, multi_time_file):
+    def test_stratigraphy_not_yet_supported(self, multi_time_file):
         with pytest.warns(UserWarning):
             cube = DataCube(multi_time_file)
-        with pytest.raises(NotImplementedError, match="Planform"):
-            cube.register_planform("p", Planform(idx=0))
-        with pytest.raises(NotImplementedError, match="Section"):
-            cube.register_section("s", StrikeSection(distance_idx=1))
         with pytest.raises(NotImplementedError, match="Stratigraphy"):
             cube.stratigraphy_from("eta")
         with pytest.raises(NotImplementedError, match="StratigraphyCube"):
             StratigraphyCube.from_DataCube(cube, "eta", dz=0.1)
+
+
+class TestMultiTimeSelection:
+    """Coordinate-based selection on a cube with multiple time dimensions."""
+
+    @pytest.fixture
+    def cube(self, multi_time_file):
+        with pytest.warns(UserWarning):
+            return DataCube(multi_time_file)
+
+    def test_time_dim_of(self, cube):
+        assert cube.time_dim_of("eta") == "time_topo"
+        assert cube.time_dim_of("rgb") == "time_img"
+        assert cube.time_dim_of("time") == "time"
+        assert cube.time_dim_of("nonexistent") is None
+
+    def test_sel_time_uses_each_variables_axis(self, cube):
+        eta = cube.sel_time("eta", 60.0)
+        rgb = cube.sel_time("rgb", 60.0)
+        assert eta.shape == rgb.shape == (NY, NX)
+        assert eta["time_topo"].item() == 60.0
+        assert rgb["time_img"].item() == 60.0
+
+    def test_sel_time_nearest_and_tolerance(self, cube):
+        assert cube.sel_time("eta", 70.0)["time_topo"].item() == 60.0
+        with pytest.raises(KeyError):
+            cube.sel_time("eta", 70.0, tolerance=5.0)
+        with pytest.raises(KeyError):
+            cube.sel_time("eta", 70.0, method=None)
+
+    def test_sel_time_not_a_time_variable(self, tmp_path):
+        ds = _multi_time_dataset()
+        ds["mask"] = xr.DataArray(np.ones((NY, NX)), dims=("y", "x"))
+        p = tmp_path / "with2d.nc"
+        ds.to_netcdf(p, engine="netcdf4")
+        with pytest.warns(UserWarning):
+            cube = DataCube(str(p))
+        with pytest.raises(ValueError, match="not defined along a time"):
+            cube.sel_time("mask", 0.0)
+
+    def test_planform_by_time_selects_per_variable(self, cube):
+        plan = Planform(t=65.0)
+        cube.register_planform("p", plan)
+        eta = plan["eta"]
+        rgb = plan["rgb"]
+        # 65 -> nearest topo is 60; nearest image is 60 (80 is 15 away)
+        assert eta["time_topo"].item() == 60.0
+        assert rgb["time_img"].item() == 60.0
+        assert eta.shape == rgb.shape == (NY, NX)
+
+    def test_planform_time_zero(self, cube):
+        # a time of exactly zero must not be mistaken for "not given"
+        plan = Planform(t=0.0)
+        cube.register_planform("p", plan)
+        assert plan["eta"]["time_topo"].item() == 0.0
+        assert plan["rgb"]["time_img"].item() == 0.0
+
+    def test_planform_idx_is_position_on_union_axis(self, cube):
+        union = np.asarray(cube.t)
+        plan = Planform(idx=2)  # union[2] == 40: not a topography time
+        cube.register_planform("p", plan)
+        assert union[2] == 40.0
+        assert plan["rgb"]["time_img"].item() == 40.0
+        # nearest topography time to 40 is 60 (20 away) vs 0 (40 away)
+        assert plan["eta"]["time_topo"].item() == 60.0
+
+    def test_planform_tolerance(self, cube):
+        plan = Planform(t=40.0, tolerance=10.0)
+        cube.register_planform("p", plan)
+        assert plan["rgb"]["time_img"].item() == 40.0
+        with pytest.raises(KeyError):
+            plan["eta"]
+
+    def test_planform_values_match_direct_selection(self, cube):
+        plan = Planform(t=120.0)
+        cube.register_planform("p", plan)
+        np.testing.assert_array_equal(
+            plan["rgb"].values, cube["rgb"].sel(time_img=120.0).values
+        )
+
+    def test_section_each_variable_on_own_time_axis(self, cube):
+        sec = StrikeSection(distance_idx=1)
+        cube.register_section("s", sec)
+        eta = sec["eta"]
+        rgb = sec["rgb"]
+        assert eta.dims == ("time_topo", "s")
+        assert rgb.dims == ("time_img", "s")
+        assert eta.shape == (len(T_TOPO), NX)
+        assert rgb.shape == (len(T_IMG), NX)
+        np.testing.assert_array_equal(eta["time_topo"].values, T_TOPO)
+        np.testing.assert_array_equal(rgb["time_img"].values, T_IMG)
+
+    def test_section_values_match_cube(self, cube):
+        sec = StrikeSection(distance_idx=1)
+        cube.register_section("s", sec)
+        np.testing.assert_array_equal(sec["rgb"].values, cube["rgb"].values[:, 1, :])
+
+    def test_planform_and_section_show(self, cube):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        plan = Planform(t=60.0)
+        cube.register_planform("p", plan)
+        sec = StrikeSection(distance_idx=1)
+        cube.register_section("s", sec)
+        fig, ax = plt.subplots(1, 4)
+        plan.show("eta", ax=ax[0])
+        plan.show("rgb", ax=ax[1])
+        sec.show("eta", ax=ax[2])
+        sec.show("rgb", ax=ax[3])
+        plt.close(fig)
 
 
 class TestUnsupportedFileLayouts:

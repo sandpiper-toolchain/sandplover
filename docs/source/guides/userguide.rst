@@ -169,7 +169,12 @@ For these datasets:
   Instead, select data with ``xarray`` on the time dimension of the variable, for example ``cube["rgb"].sel(time_image=3600, method="nearest")``.
   You are responsible for choosing the time dimension and value for each variable.
 * Coordinates that are not shared with the top-level variables (such as the time axis of a logger in an auxiliary group) are not interpreted by sandplover.
-* Planforms, sections, and stratigraphy are not yet supported for these cubes, and raise ``NotImplementedError``.
+* A `Planform` is defined by a *time*, and each variable is selected on its own time dimension with :meth:`xarray.DataArray.sel`.
+  With ``Planform(t=...)`` the requested time is matched to the nearest coordinate of each variable; use ``tolerance=`` to raise a ``KeyError`` if a variable has no sample close enough to the requested time.
+  With ``Planform(idx=...)``, ``idx`` is a position along the union time axis :obj:`~sandplover.cube.DataCube.t`, which is converted to a time.
+* A `Section` returns each variable along its own time dimension, with its own time coordinates.
+  The :meth:`~sandplover.cube.BaseCube.sel_time` method of the cube does the same selection as the `Planform`, for a single variable.
+* Stratigraphy is not yet supported for these cubes, and raises ``NotImplementedError``.
 * Only time dimensions may differ between variables.
   Datasets with unaligned spatial coordinates, or with four-dimensional variables, raise ``NotImplementedError``.
 
