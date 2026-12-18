@@ -428,10 +428,17 @@ class BaseSection(abc.ABC):
             plt.show()
         """
         if self._underlying._knows_stratigraphy:
+            if self._underlying._time_axes_aligned:
+                _tdim, _tcoord = self._z.dims[0], self._z
+            else:
+                # multiple time dimensions: strata are on the time axis of the
+                # variable the stratigraphy was computed from
+                _tdim = self._underlying._strat_time_dim
+                _tcoord = self._underlying._strat_time
             _xrDA = xr.DataArray(
                 self._underlying.strata[:, self._dim1_idx, self._dim2_idx],
-                coords={"s": self._s, self._z.dims[0]: self._z},
-                dims=[self._z.dims[0], "s"],
+                coords={"s": self._s, _tdim: _tcoord},
+                dims=[_tdim, "s"],
                 name="strata",
                 attrs={
                     "slicetype": "data_section",
@@ -480,7 +487,45 @@ class BaseSection(abc.ABC):
         from sandplover.cube import StratigraphyCube
 
         if self._underlying_type == "cube":
-            if isinstance(self._underlying, DataCube):
+            if isinstance(self._underlying, DataCube) and (
+                not self._underlying._time_axes_aligned
+            ):
+                # multiple time dimensions: each variable is sliced along its
+                # own time dimension, keeping its own time coordinates
+                _tdim = self._underlying.time_dim_of(var)
+                if _tdim is None:
+                    raise ValueError(
+                        f"Variable '{var}' is not defined along a time dimension."
+                    )
+                _tcoord = self._underlying[var][_tdim]
+                # preservation is only known along the time axis of the
+                # variable that the stratigraphy was computed from
+                _knows = (
+                    self._underlying._knows_stratigraphy
+                    and _tdim == self._underlying._strat_time_dim
+                )
+                _xrDA = xr.DataArray(
+                    self._underlying[var].data[:, self._dim1_idx, self._dim2_idx],
+                    coords={"s": self._s, _tdim: _tcoord},
+                    dims=[_tdim, "s"],
+                    name=var,
+                    attrs={
+                        "slicetype": "data_section",
+                        "knows_stratigraphy": _knows,
+                        "knows_spacetime": True,
+                    },
+                )
+                if _knows:
+                    _xrDA.strat.add_information(
+                        _psvd_mask=self._underlying.strat_attr.psvd_idx[
+                            :, self._dim1_idx, self._dim2_idx
+                        ],
+                        _strat_attr=self._underlying.strat_attr(
+                            "section", self._dim1_idx, self._dim2_idx
+                        ),
+                    )
+                return _xrDA
+            elif isinstance(self._underlying, DataCube):
                 _xrDA = xr.DataArray(
                     self._underlying[var].data[:, self._dim1_idx, self._dim2_idx],
                     coords={"s": self._s, self._z.dims[0]: self._z},

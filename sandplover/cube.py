@@ -22,6 +22,19 @@ from sandplover.strat import compute_boxy_stratigraphy_coordinates
 from sandplover.utils import NoStratigraphyError
 
 
+def _nearest_time_indexer(coords, targets, method="nearest", tolerance=None):
+    """Indices of ``coords`` matching ``targets``, via xarray/pandas indexing.
+
+    This is the same machinery used by :meth:`xarray.DataArray.sel`, but
+    vectorized over many targets and returning ``-1`` (rather than raising)
+    where no coordinate matches within ``tolerance``.
+    """
+    _index = xr.DataArray(
+        np.arange(len(coords)), dims=["t"], coords={"t": np.asarray(coords)}
+    ).get_index("t")
+    return _index.get_indexer(np.asarray(targets), method=method, tolerance=tolerance)
+
+
 class BaseCube(abc.ABC):
     """Base cube object.
 
@@ -145,8 +158,28 @@ class BaseCube(abc.ABC):
                     "or include at least one 3-D variable."
                 )
 
+        # time dimensions: one in the standard case, more than one in the
+        # experimental case of variables on distinct time dimensions
+        self._time_dims = list(getattr(self._dataio, "time_dims", [d0]))
+        self._time_axes_aligned = len(self._time_dims) <= 1
+        self._time_dim_name = d0
+
         # 2) Build coordinate index arrays
-        self._dim0_idx = self._dataio[d0]
+        if self._time_axes_aligned:
+            self._dim0_idx = self._dataio[d0]
+        else:
+            # the cube time axis is the sorted union of all time coordinates
+            _union = np.unique(
+                np.concatenate([np.asarray(self._dataio[d]) for d in self._time_dims])
+            )
+            self._time_dim_name = (
+                "time" if "time" not in self._time_dims else "time_union"
+            )
+            self._dim0_idx = xr.DataArray(
+                _union,
+                dims=[self._time_dim_name],
+                coords={self._time_dim_name: _union},
+            )
 
         # If second coordinate is a 2-D mesh, collapse to 1-D along each axis
         if np.ndim(self._dataio[d1]) == 2:
@@ -443,6 +476,93 @@ class BaseCube(abc.ABC):
         self.dataio._register_variable(name, data)
         # append to list of registered variables
         self._registered_variables.append(name)
+
+    @property
+    def time_dims(self):
+        """`list` : Names of the time dimensions in the underlying dataset.
+
+        Typically a single name. If the dataset has variables on distinct time
+        dimensions (e.g., ``'time_topo'`` and ``'time_image'``), all of the
+        names are listed, and each variable should be selected on the time
+        dimension it is defined on (see :attr:`t`).
+
+        .. warning::
+            Support for multiple time dimensions is experimental.
+        """
+        return list(self._time_dims)
+
+    def _require_aligned_time_axes(self, feature):
+        """Raise if the cube has multiple time axes (not yet supported)."""
+        if not self._time_axes_aligned:
+            raise NotImplementedError(
+                f"{feature} is not yet supported for cubes with multiple time "
+                f"dimensions ({self._time_dims}). Select data directly by "
+                "coordinate on each variable, e.g., "
+                "`cube['var'].sel(time_dim=value, method='nearest')`."
+            )
+
+    def time_dim_of(self, var):
+        """Name of the time dimension that a variable is defined on.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        Returns
+        -------
+        name : :obj:`str` or `None`
+            The time dimension of ``var``, or `None` if ``var`` is not defined
+            along a time dimension.
+
+        .. warning::
+            Support for multiple time dimensions is experimental.
+        """
+        if var == "time":
+            return self._time_dim_name
+        try:
+            _dims = getattr(self._dataio[var], "dims", ())
+        except (KeyError, ValueError, AttributeError):
+            return None
+        if len(_dims) > 0 and _dims[0] in (*self._time_dims, self._time_dim_name):
+            return _dims[0]
+        return None
+
+    def sel_time(self, var, t, method="nearest", tolerance=None):
+        """Select a variable at a time, on the variable's own time dimension.
+
+        This is a thin wrapper around :meth:`xarray.DataArray.sel`, applied to
+        the time dimension that ``var`` is defined on (see
+        :meth:`time_dim_of`). It is the preferred way to get a time slice of a
+        cube with multiple time dimensions, because each variable can be
+        defined on a different time axis.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        t : scalar
+            Time coordinate value to select.
+
+        method : :obj:`str`, optional
+            Passed to xarray. Default is ``"nearest"``; use `None` to require
+            an exact match.
+
+        tolerance : scalar, optional
+            Maximum distance between ``t`` and the selected coordinate, passed
+            to xarray. If the nearest coordinate is farther away, a
+            `KeyError` is raised. Default is `None` (no limit).
+
+        Returns
+        -------
+        data : :obj:`~xarray.DataArray`
+            The variable at the selected time.
+        """
+        _dim = self.time_dim_of(var)
+        if _dim is None:
+            raise ValueError(f"Variable '{var}' is not defined along a time dimension.")
+        return self[var].sel({_dim: t}, method=method, tolerance=tolerance)
 
     @property
     def dim0_coords(self):
@@ -817,7 +937,7 @@ class DataCube(BaseCube):
         )
 
         # Establish view dimensions/coordinates used by __getitem__ and plotting
-        self._view_dimensions = self._dataio.dims
+        self._view_dimensions = [self._time_dim_name, *self._dataio.dims[1:]]
         self._view_coordinates = copy.deepcopy(
             {
                 self._view_dimensions[0]: self.dim0_coords,
@@ -833,6 +953,8 @@ class DataCube(BaseCube):
 
         # Optional stratigraphy bootstrap
         self._knows_stratigraphy = False
+        self._strat_time_dim = None
+        self._strat_time = None
         if stratigraphy_from:
             self.stratigraphy_from(variable=stratigraphy_from)
 
@@ -856,8 +978,12 @@ class DataCube(BaseCube):
         if var == "time":
             # use the name of the first dimension, to enable
             #   unlabeled np.ndarrays and flexible name for time
-            dim0_name = self.dataio.dims[0]
-            dim0_coord = np.array(self.dataio.dataset[dim0_name])
+            if self._time_axes_aligned:
+                dim0_name = self.dataio.dims[0]
+                dim0_coord = np.array(self.dataio.dataset[dim0_name])
+            else:
+                # multiple time axes: the union of all time coordinates
+                dim0_coord = np.array(self.dim0_coords)
             _t = np.expand_dims(dim0_coord, axis=(1, 2))
             _obj = xr.DataArray(
                 np.tile(_t, (1, *self.shape[1:])),
@@ -904,6 +1030,11 @@ class DataCube(BaseCube):
             include specification for vertical resolution in `Boxy` case,
             see :obj:_determine_strat_coordinates`.
         """
+        if not self._time_axes_aligned and self.time_dim_of(variable) is None:
+            raise ValueError(
+                f"Variable '{variable}' is not defined along a time dimension, "
+                "so stratigraphy cannot be computed from it."
+            )
         if style == "mesh":
             self.strat_attr = MeshStratigraphyAttributes(elev=self[variable], **kwargs)
         elif style == "boxy":
@@ -911,6 +1042,16 @@ class DataCube(BaseCube):
         else:
             raise ValueError('Bad "style" argument supplied: %s' % str(style))
         self._knows_stratigraphy = True
+        # With multiple time dimensions, remember the time axis the
+        # preservation is known on: only variables on this axis map onto the
+        # preservation arrays by index
+        if not self._time_axes_aligned:
+            self._strat_time_dim = self.time_dim_of(variable)
+            self._strat_time = np.asarray(self[variable][self._strat_time_dim])
+
+    def _strat_time_index(self, value):
+        """Position along the stratigraphy time axis of an exact time value."""
+        return np.flatnonzero(self._strat_time == value)[0]
 
     @property
     def variables(self):
@@ -977,6 +1118,8 @@ class StratigraphyCube(BaseCube):
         dz=None,
         z=None,
         nz=None,
+        method="nearest",
+        tolerance=None,
     ):
         """Create from a DataCube.
 
@@ -1030,6 +1173,8 @@ class StratigraphyCube(BaseCube):
             dz=dz,
             z=z,
             nz=nz,
+            method=method,
+            tolerance=tolerance,
         )
 
     def __init__(
@@ -1043,6 +1188,8 @@ class StratigraphyCube(BaseCube):
         dz=None,
         z=None,
         nz=None,
+        method="nearest",
+        tolerance=None,
     ):
         """Initialize the StratigraphicCube.
 
@@ -1074,15 +1221,43 @@ class StratigraphyCube(BaseCube):
         varset : deprecated
             Deprecated in v0.6.0. Plot styling is to be handled manually
             by the user.
+
+        method : :obj:`str`, optional
+            Only used for a `DataCube` with multiple time dimensions
+            (experimental). Variables that are not defined on the same time
+            dimension as the elevation variable are placed into the
+            stratigraphy by matching the time of each preserved voxel to the
+            time coordinates of the variable, using xarray (pandas) indexing.
+            ``method`` is how the match is made. Default is ``"nearest"``.
+
+        tolerance : scalar, optional
+            Only used for a `DataCube` with multiple time dimensions. The
+            maximum distance between the preserved time and the matched time
+            coordinate of a variable. Voxels with no match within the
+            tolerance are filled with `nan`. Default is `None`, no limit.
         """
         super().__init__(data, auxdata, read, varset)
+        self._time_method = method
+        self._time_tolerance = tolerance
         if isinstance(data, str):
             raise NotImplementedError("Precomputed NetCDF?")
         elif isinstance(data, np.ndarray):
             raise NotImplementedError("Precomputed numpy array?")
         elif isinstance(data, DataCube):
             # i.e., creating from a DataCube
+            _multi_time = not data._time_axes_aligned
+            if _multi_time:
+                self._elev_time_dim = data.time_dim_of(stratigraphy_from)
+                if self._elev_time_dim is None:
+                    raise ValueError(
+                        f"Variable '{stratigraphy_from}' is not defined along a "
+                        "time dimension, so stratigraphy cannot be computed from it."
+                    )
+            else:
+                self._elev_time_dim = data.dataio.dims[0]
+            self._multi_time = _multi_time
             _elev = copy.deepcopy(data[stratigraphy_from])
+            self._elev_time = np.asarray(_elev[self._elev_time_dim])
 
             # set up coordinates of the array
             if sigma_dist is not None:
@@ -1102,6 +1277,10 @@ class StratigraphyCube(BaseCube):
             self.strata_coords, self.data_coords, self.strata = _out
         else:
             raise TypeError("No other input types implemented yet.")
+
+        # all variables are placed on the shared stratigraphic z axis, so a
+        # stratigraphy cube never has multiple time dimensions
+        self._time_axes_aligned = True
 
         self._view_dimensions = ["z", *data._dataio.dims[1:]]
         self._view_coordinates = copy.deepcopy(
@@ -1133,7 +1312,7 @@ class StratigraphyCube(BaseCube):
             # a special attribute we add, which matches eta.shape
             #   use the name of the first dimension, to enable
             #   unlabeled np.ndarrays and flexible name for time
-            dim0_name = self.dataio.dims[0]
+            dim0_name = self._elev_time_dim
             dim0_coord = np.array(self.dataio[dim0_name])
             _t = np.expand_dims(dim0_coord, axis=(1, 2))
             _arr = np.full(self.shape, np.nan)
@@ -1159,9 +1338,27 @@ class StratigraphyCube(BaseCube):
             _vardata = _var.data
         else:
             _vardata = _var
-        _cut = _vardata[
-            self.data_coords[:, 0], self.data_coords[:, 1], self.data_coords[:, 2]
-        ]
+        _tdim = self.time_dim_of(var) if self._multi_time and var != "time" else None
+        if _tdim is not None and _tdim != self._elev_time_dim:
+            # The variable is on a different time axis than the elevation the
+            # stratigraphy was computed from, so the time *index* of each
+            # preserved voxel is not an index into this variable. Match by
+            # time coordinate instead.
+            _ti = _nearest_time_indexer(
+                np.asarray(_var[_tdim]),
+                self._elev_time[self.data_coords[:, 0]],
+                method=self._time_method,
+                tolerance=self._time_tolerance,
+            )
+            _ok = _ti >= 0
+            _cut = np.full(len(_ti), np.nan)
+            _cut[_ok] = _vardata[
+                _ti[_ok], self.data_coords[_ok, 1], self.data_coords[_ok, 2]
+            ]
+        else:
+            _cut = _vardata[
+                self.data_coords[:, 0], self.data_coords[:, 1], self.data_coords[:, 2]
+            ]
         _arr[
             self.strata_coords[:, 0], self.strata_coords[:, 1], self.strata_coords[:, 2]
         ] = _cut
