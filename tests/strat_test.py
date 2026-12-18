@@ -375,6 +375,25 @@ class TestDetermineStratCoordinates:
         assert z[-1] == pytest.approx(50)
         assert z[0] == -1
 
+    def test_given_dz_with_nan(self):
+        e = np.array([0, 1, np.nan, 2, 1])
+        z = _determine_strat_coordinates(e, dz=0.05)
+        assert len(z) == 41
+        assert z[0] == 0
+        assert z[-1] == 2.00
+
+    def test_given_nz_with_nan(self):
+        e = np.array([0, 1, np.nan, 2, 1])
+        z = _determine_strat_coordinates(e, nz=50)
+        assert len(z) == 50 + 1
+        assert z[0] == 0
+        assert z[-1] == 2.00
+
+    def test_all_nan_raises(self):
+        e = np.full(5, np.nan)
+        with pytest.raises(ValueError, match=r"no finite values"):
+            _ = _determine_strat_coordinates(e, dz=0.05)
+
     def test_given_dz_zero(self):
         e = np.array([0, 1, 1, 2, 1])
         with pytest.raises(ValueError, match=r'"dz" or "nz" cannot *.'):
