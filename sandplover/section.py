@@ -480,7 +480,29 @@ class BaseSection(abc.ABC):
         from sandplover.cube import StratigraphyCube
 
         if self._underlying_type == "cube":
-            if isinstance(self._underlying, DataCube):
+            if isinstance(self._underlying, DataCube) and (
+                not self._underlying._time_axes_aligned
+            ):
+                # multiple time dimensions: each variable is sliced along its
+                # own time dimension, keeping its own time coordinates
+                _tdim = self._underlying.time_dim_of(var)
+                if _tdim is None:
+                    raise ValueError(
+                        f"Variable '{var}' is not defined along a time dimension."
+                    )
+                _tcoord = self._underlying[var][_tdim]
+                return xr.DataArray(
+                    self._underlying[var].data[:, self._dim1_idx, self._dim2_idx],
+                    coords={"s": self._s, _tdim: _tcoord},
+                    dims=[_tdim, "s"],
+                    name=var,
+                    attrs={
+                        "slicetype": "data_section",
+                        "knows_stratigraphy": False,
+                        "knows_spacetime": True,
+                    },
+                )
+            elif isinstance(self._underlying, DataCube):
                 _xrDA = xr.DataArray(
                     self._underlying[var].data[:, self._dim1_idx, self._dim2_idx],
                     coords={"s": self._s, self._z.dims[0]: self._z},

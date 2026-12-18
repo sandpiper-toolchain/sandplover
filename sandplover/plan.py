@@ -156,7 +156,16 @@ class Planform(BasePlanform):
     to slice as a Planform.
     """
 
-    def __init__(self, *args, z=None, t=None, idx=None, **kwargs):
+    def __init__(
+        self,
+        *args,
+        z=None,
+        t=None,
+        idx=None,
+        method="nearest",
+        tolerance=None,
+        **kwargs,
+    ):
         """
         Identify coordinate defining the planform.
 
@@ -173,8 +182,24 @@ class Planform(BasePlanform):
 
         idx : :obj:`int`, optional
 
+        method : :obj:`str`, optional
+            Only used for cubes with multiple time dimensions. How a requested
+            time is matched to the coordinates of each variable, passed to
+            :meth:`xarray.DataArray.sel`. Default is ``"nearest"``.
+
+        tolerance : scalar, optional
+            Only used for cubes with multiple time dimensions. Maximum
+            distance between the requested time and the selected coordinate
+            of any variable; a `KeyError` is raised if exceeded. Default is
+            `None`, no limit.
+
         Notes
         -----
+
+        For a cube with multiple time dimensions (experimental), the time of
+        the planform is the requested ``t``/``z``, or the time at position
+        ``idx`` along the cube's union time axis (:attr:`~sandplover.cube.DataCube.t`).
+        Each variable is then selected on its own time dimension.
 
         If no positional arguments are passed, an empty `Planform` not
         connected to any cube is returned. This cube may need to be manually
@@ -194,6 +219,9 @@ class Planform(BasePlanform):
         self._input_z = z
         self._input_t = t
         self._input_idx = idx
+        self._method = method
+        self._tolerance = tolerance
+        self._time_value = None
 
         super().__init__("data", *args, **kwargs)
 
@@ -248,13 +276,17 @@ class Planform(BasePlanform):
             # z an t are treated the same internally, and either will be
             # silently used  to interpolate the dim0 coordinates to find the
             # nearest index
-            dim0_val = self._input_z or self._input_t
+            dim0_val = self._input_z if self._input_z is not None else self._input_t
             self._dim0_idx = np.argmin(
                 np.abs(np.array(self.cube.dim0_coords) - dim0_val)
             )
+            self._time_value = dim0_val
         else:
             # then idx must have been given
             self._dim0_idx = self._input_idx
+            if not self.cube._time_axes_aligned:
+                # position along the union time axis -> a time value
+                self._time_value = np.asarray(self.cube.dim0_coords)[self._dim0_idx]
 
     def __getitem__(self, var):
         """Get a slice of the planform.
@@ -278,7 +310,19 @@ class Planform(BasePlanform):
         from sandplover.cube import DataCube
         from sandplover.cube import StratigraphyCube
 
-        if isinstance(self.cube, DataCube):
+        if isinstance(self.cube, DataCube) and not self.cube._time_axes_aligned:
+            # multiple time dimensions: select by coordinate, on the time
+            # dimension of this variable
+            _xrDA = self.cube.sel_time(
+                var, self._time_value, method=self._method, tolerance=self._tolerance
+            )
+            _xrDA.attrs = {
+                "slicetype": "data_planform",
+                "knows_stratigraphy": False,
+                "knows_spacetime": True,
+            }
+            return _xrDA
+        elif isinstance(self.cube, DataCube):
             _xrDA = self.cube[var][self._dim0_idx, :, :]
             _xrDA.attrs = {
                 "slicetype": "data_planform",

@@ -8,6 +8,89 @@ import numpy as np
 import psutil
 import xarray as xr
 
+_MULTI_TIME_WARNING = (
+    "Dataset has multiple time dimensions ({time_dims}) shared across a "
+    "single spatial grid. Support for multiple time dimensions is "
+    "EXPERIMENTAL: `cube.t` is the union of all time coordinates, so "
+    "indexing a variable by position on the union axis is not meaningful. "
+    "Select data for each variable on its own time dimension by coordinate "
+    "(e.g., `cube['var'].sel(time_dim=value, method='nearest')`). "
+    "Planforms, sections, and stratigraphy are not yet supported for such "
+    "cubes."
+)
+
+
+def _warn_multi_time(time_dims):
+    """Issue the standard warning for multi-time datasets."""
+    warnings.warn(
+        _MULTI_TIME_WARNING.format(time_dims=", ".join(map(str, time_dims))),
+        UserWarning,
+        stacklevel=4,
+    )
+
+
+def _classify_dims(var_dims):
+    """Classify the dimensions of a set of variables.
+
+    This function distinguishes the *number of coordinates* in a dataset from
+    the *number of dimensions of each variable*, and decides whether the
+    dataset has a single time dimension (the standard case) or multiple time
+    dimensions that share a spatial grid (experimental case).
+
+    Parameters
+    ----------
+    var_dims : `dict`
+        Mapping from variable name to a tuple of dimension names, for each
+        variable with at least one dimension.
+
+    Returns
+    -------
+    d0, d1, d2 : `str`
+        Names of the (first) time dimension and the two spatial dimensions.
+
+    time_dims : `list` of `str`
+        Names of all time dimensions found on three-dimensional variables, in
+        order of first appearance.
+
+    Raises
+    ------
+    NotImplementedError
+        If any variable has more than three dimensions, if no variable has
+        three dimensions, or if the three dimensional variables do not share
+        the same spatial dimensions.
+    """
+    for name, dims in var_dims.items():
+        if len(dims) > 3:
+            raise NotImplementedError(
+                "sandplover does not currently support 4D data, but variable "
+                f"'{name}' has {len(dims)} dimensions: {tuple(dims)}."
+            )
+
+    three_d = {k: tuple(v) for k, v in var_dims.items() if len(v) == 3}
+    if not three_d:
+        raise NotImplementedError(
+            "Could not find any three-dimensional (time, x, y) variables "
+            "in the dataset."
+        )
+
+    spatial = {}
+    for name, dims in three_d.items():
+        spatial.setdefault(dims[1:], []).append(name)
+    if len(spatial) > 1:
+        _desc = "; ".join(
+            f"{list(k)} for {v}" for k, v in spatial.items()  # noqa: B007
+        )
+        raise NotImplementedError(
+            "All three-dimensional variables must share the same spatial "
+            "dimensions, but found different spatial dimensions "
+            f"({_desc}). Datasets with unaligned x/y grids are not "
+            "currently supported."
+        )
+
+    d1, d2 = next(iter(spatial))
+    time_dims = list(dict.fromkeys(dims[0] for dims in three_d.values()))
+    return time_dims[0], d1, d2, time_dims
+
 
 class BaseIO(abc.ABC):
     """BaseIO object other file format wrappers inheririt from.
@@ -286,39 +369,52 @@ class NetCDFIO(FileIO):
 
         # try to find if coordinates have been preconfigured
         _coords_list = list(_dataset.coords)
-        # with warnings.catch_warnings():
-        #     # filter warning about Dataset.dims changing return, we use the
-        #     # correct use already
-        #     warnings.filterwarnings("ignore", category=FutureWarning)
-        #     _dims_set = set(_dataset.dims.keys())
         if len(_coords_list) == 3:
-            # the coordinates are preconfigured
+            # the standard case: the coordinates are preconfigured
             self.dataset = _dataset
             self.coords = list(self.dataset.coords)
             self.dims = copy.deepcopy(self.coords)
-        elif len(_coords_list) == 4:
-            raise NotImplementedError("sandplover does not currently support 4D data.")
-            # this is a hard check prohibiting 4d data. To fully support the
-            # sandsuet v1.0 spec, we will need to be able to open this type
-            # of data file. The different cube types will then have to
-            # understand how to use (or disallow) 4D data.
+            self.time_dims = [self.dims[0]]
+        elif len(_coords_list) > 3:
+            # More coordinates than a t-x-y cube: either variables with
+            # distinct time dimensions (experimental), or something we do
+            # not support. Decide based on the dimensions of the *variables*,
+            # not the number of coordinates.
+            _var_dims = {k: v.dims for k, v in _dataset.data_vars.items()}
+            d0, d1, d2, _time_dims = _classify_dims(_var_dims)
+            _missing = [d for d in (*_time_dims, d1, d2) if d not in _coords_list]
+            if _missing:
+                raise NotImplementedError(
+                    f"Dimensions {_missing} have no coordinate variable. "
+                    "Every time and spatial dimension must have a "
+                    "coordinate variable of the same name."
+                )
+            self.dataset = _dataset
+            self.coords = list(self.dataset.coords)
+            self.dims = [d0, d1, d2]
+            self.time_dims = _time_dims
+            if len(_time_dims) > 1:
+                _warn_multi_time(_time_dims)
         else:
             # coordinates were not found and are not being set
+            _children = [
+                n.name for n in _dataset.children.values() if len(n.data_vars) > 0
+            ]
+            _hint = ""
+            if _children:
+                _hint = (
+                    f" Variables were found only in lower-level groups "
+                    f"{_children}, but the top level of the dataset must "
+                    "contain the essential variables and their coordinates "
+                    "(sandsuet specification 1a and 5)."
+                )
             raise NotImplementedError(
                 "Underlying NetCDF datasets without any specified coordinates "
-                "are not supported. See source for additional notes about "
-                "how to implement this feature."
+                "are not supported." + _hint
             )
             # DEVELOPER NOTE: it may be possible to support a netcdf file that
             # does not have specified coordinates, but we need a test case to
-            # make it work. It may work to just pass everything along to the
-            # cube, and let xarray automatically handle the naming of
-            # coordinates, but I have not tested this.
-
-            # self.dataset = _dataset.set_coords([])
-            # self.dims = []
-            # warn('Coordinates for "time", and set("x", "y") not provided in the \
-            #       given data file.', UserWarning)
+            # make it work.
         self._set_aux(auxdata_path=self.auxdata_path)
 
     def _set_aux(self, auxdata_path):
@@ -516,6 +612,54 @@ class DictionaryIO(BaseIO):
         _vars = self.dataset.keys()
         self._underlying_variables = list(_vars)
 
+    def _validate_multi_time(self, xr_arrays, names_3d):
+        """Validate three-dimensional DataArrays and detect multiple time axes.
+
+        All three-dimensional arrays must share identical spatial dimensions
+        and coordinates. The time dimension may differ between arrays only if
+        the *name* of the time dimension differs; two arrays using the same
+        time dimension name must have identical time coordinates, because
+        otherwise the first array would silently define the time axis of the
+        whole dataset.
+        """
+        _dims_info = {k: xr_arrays[k].dims for k in names_3d}
+        d0, d1, d2, time_dims = _classify_dims(_dims_info)
+
+        ref = xr_arrays[names_3d[0]]
+        for k in names_3d[1:]:
+            arr = xr_arrays[k]
+            for d in (d1, d2):
+                if not np.array_equal(arr.coords[d].data, ref.coords[d].data):
+                    raise NotImplementedError(
+                        f"Variable '{k}' has different '{d}' coordinates than "
+                        f"variable '{names_3d[0]}'. Unaligned spatial grids "
+                        "are not currently supported."
+                    )
+
+        # same-named time dim, different coordinates
+        _by_name = {}
+        for k in names_3d:
+            _t = xr_arrays[k].coords[xr_arrays[k].dims[0]].data
+            _name = xr_arrays[k].dims[0]
+            if _name in _by_name and not np.array_equal(_by_name[_name][1], _t):
+                raise NotImplementedError(
+                    f"Variables '{_by_name[_name][0]}' and '{k}' share the "
+                    f"time dimension name '{_name}' but have different time "
+                    "coordinates. Give each distinct time axis its own "
+                    "dimension name (e.g., 'time_topo', 'time_image')."
+                )
+            _by_name.setdefault(_name, (k, _t))
+
+        # distinct time dimension names: experimental multi-time dataset
+        self.time_dims = time_dims
+        self.dims = [d0, d1, d2]
+        self.coords = [ref.coords[d].data for d in self.dims]
+        self.dimensions = {t: _by_name[t][1] for t in time_dims}
+        self.dimensions.update({d1: ref.coords[d1].data, d2: ref.coords[d2].data})
+        self.known_coords = [*time_dims, d1, d2]
+        if len(time_dims) > 1:
+            _warn_multi_time(time_dims)
+
     def get_known_coords(self, dimensions):
         """List known coordinates.
 
@@ -529,13 +673,22 @@ class DictionaryIO(BaseIO):
         values = list(self.dataset.values())
 
         # (1) Any xarray.DataArray present? Ignore `dimensions` (legacy behavior).
-        xr_arrays = [v for v in values if isinstance(v, xr.DataArray)]
+        xr_arrays = {
+            k: v for k, v in self.dataset.items() if isinstance(v, xr.DataArray)
+        }
         if xr_arrays:
-            under = xr_arrays[0]
+            # use the first three-dimensional array as the reference, if any
+            _names_3d = [k for k, v in xr_arrays.items() if v.ndim == 3]
+            under = (
+                xr_arrays[_names_3d[0]] if _names_3d else next(iter(xr_arrays.values()))
+            )
             self.dims = list(under.dims)
             self.coords = [under.coords[d].data for d in self.dims]
             self.dimensions = dict(zip(self.dims, self.coords, strict=True))
             self.known_coords = self.dims
+            self.time_dims = [self.dims[0]]
+            if len(_names_3d) > 1:
+                self._validate_multi_time(xr_arrays, _names_3d)
             return
 
         # Helper: find first 3-D ndarray-like to act as reference
@@ -545,6 +698,20 @@ class DictionaryIO(BaseIO):
                 if a.ndim == 3:
                     return tuple(a.shape)
             return None
+
+        # unlabeled arrays cannot express multiple time axes: refuse mismatches
+        _shapes_3d = {
+            tuple(np.asarray(v).shape)
+            for v in values
+            if not isinstance(v, xr.DataArray) and np.asarray(v).ndim == 3
+        }
+        if len(_shapes_3d) > 1:
+            raise NotImplementedError(
+                "Three-dimensional arrays in the dictionary have different "
+                f"shapes ({sorted(_shapes_3d)}). To use variables with different "
+                "time axes, pass `xarray.DataArray` objects with distinct time "
+                "dimension names."
+            )
 
         # (2) Dimensions provided
         if dimensions is not None:
@@ -578,6 +745,7 @@ class DictionaryIO(BaseIO):
 
             self.dimensions = dict(zip(self.dims, self.coords, strict=True))
             self.known_coords = self.dims
+            self.time_dims = [self.dims[0]]
             return
 
         # (3) No dimensions: infer from first 3-D var
@@ -591,6 +759,7 @@ class DictionaryIO(BaseIO):
         self.coords = [np.arange(n) for n in ref_shp]
         self.dimensions = dict(zip(self.dims, self.coords, strict=True))
         self.known_coords = self.dims
+        self.time_dims = [self.dims[0]]
 
     def connect(self, *args, **kwargs):
         """Connect to the data file.

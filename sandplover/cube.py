@@ -145,8 +145,28 @@ class BaseCube(abc.ABC):
                     "or include at least one 3-D variable."
                 )
 
+        # time dimensions: one in the standard case, more than one in the
+        # experimental case of variables on distinct time dimensions
+        self._time_dims = list(getattr(self._dataio, "time_dims", [d0]))
+        self._time_axes_aligned = len(self._time_dims) <= 1
+        self._time_dim_name = d0
+
         # 2) Build coordinate index arrays
-        self._dim0_idx = self._dataio[d0]
+        if self._time_axes_aligned:
+            self._dim0_idx = self._dataio[d0]
+        else:
+            # the cube time axis is the sorted union of all time coordinates
+            _union = np.unique(
+                np.concatenate([np.asarray(self._dataio[d]) for d in self._time_dims])
+            )
+            self._time_dim_name = (
+                "time" if "time" not in self._time_dims else "time_union"
+            )
+            self._dim0_idx = xr.DataArray(
+                _union,
+                dims=[self._time_dim_name],
+                coords={self._time_dim_name: _union},
+            )
 
         # If second coordinate is a 2-D mesh, collapse to 1-D along each axis
         if np.ndim(self._dataio[d1]) == 2:
@@ -443,6 +463,93 @@ class BaseCube(abc.ABC):
         self.dataio._register_variable(name, data)
         # append to list of registered variables
         self._registered_variables.append(name)
+
+    @property
+    def time_dims(self):
+        """`list` : Names of the time dimensions in the underlying dataset.
+
+        Typically a single name. If the dataset has variables on distinct time
+        dimensions (e.g., ``'time_topo'`` and ``'time_image'``), all of the
+        names are listed, and each variable should be selected on the time
+        dimension it is defined on (see :attr:`t`).
+
+        .. warning::
+            Support for multiple time dimensions is experimental.
+        """
+        return list(self._time_dims)
+
+    def _require_aligned_time_axes(self, feature):
+        """Raise if the cube has multiple time axes (not yet supported)."""
+        if not self._time_axes_aligned:
+            raise NotImplementedError(
+                f"{feature} is not yet supported for cubes with multiple time "
+                f"dimensions ({self._time_dims}). Select data directly by "
+                "coordinate on each variable, e.g., "
+                "`cube['var'].sel(time_dim=value, method='nearest')`."
+            )
+
+    def time_dim_of(self, var):
+        """Name of the time dimension that a variable is defined on.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        Returns
+        -------
+        name : :obj:`str` or `None`
+            The time dimension of ``var``, or `None` if ``var`` is not defined
+            along a time dimension.
+
+        .. warning::
+            Support for multiple time dimensions is experimental.
+        """
+        if var == "time":
+            return self._time_dim_name
+        try:
+            _dims = getattr(self._dataio[var], "dims", ())
+        except (KeyError, ValueError, AttributeError):
+            return None
+        if len(_dims) > 0 and _dims[0] in (*self._time_dims, self._time_dim_name):
+            return _dims[0]
+        return None
+
+    def sel_time(self, var, t, method="nearest", tolerance=None):
+        """Select a variable at a time, on the variable's own time dimension.
+
+        This is a thin wrapper around :meth:`xarray.DataArray.sel`, applied to
+        the time dimension that ``var`` is defined on (see
+        :meth:`time_dim_of`). It is the preferred way to get a time slice of a
+        cube with multiple time dimensions, because each variable can be
+        defined on a different time axis.
+
+        Parameters
+        ----------
+        var : :obj:`str`
+            Variable name.
+
+        t : scalar
+            Time coordinate value to select.
+
+        method : :obj:`str`, optional
+            Passed to xarray. Default is ``"nearest"``; use `None` to require
+            an exact match.
+
+        tolerance : scalar, optional
+            Maximum distance between ``t`` and the selected coordinate, passed
+            to xarray. If the nearest coordinate is farther away, a
+            `KeyError` is raised. Default is `None` (no limit).
+
+        Returns
+        -------
+        data : :obj:`~xarray.DataArray`
+            The variable at the selected time.
+        """
+        _dim = self.time_dim_of(var)
+        if _dim is None:
+            raise ValueError(f"Variable '{var}' is not defined along a time dimension.")
+        return self[var].sel({_dim: t}, method=method, tolerance=tolerance)
 
     @property
     def dim0_coords(self):
@@ -817,7 +924,7 @@ class DataCube(BaseCube):
         )
 
         # Establish view dimensions/coordinates used by __getitem__ and plotting
-        self._view_dimensions = self._dataio.dims
+        self._view_dimensions = [self._time_dim_name, *self._dataio.dims[1:]]
         self._view_coordinates = copy.deepcopy(
             {
                 self._view_dimensions[0]: self.dim0_coords,
@@ -856,8 +963,12 @@ class DataCube(BaseCube):
         if var == "time":
             # use the name of the first dimension, to enable
             #   unlabeled np.ndarrays and flexible name for time
-            dim0_name = self.dataio.dims[0]
-            dim0_coord = np.array(self.dataio.dataset[dim0_name])
+            if self._time_axes_aligned:
+                dim0_name = self.dataio.dims[0]
+                dim0_coord = np.array(self.dataio.dataset[dim0_name])
+            else:
+                # multiple time axes: the union of all time coordinates
+                dim0_coord = np.array(self.dim0_coords)
             _t = np.expand_dims(dim0_coord, axis=(1, 2))
             _obj = xr.DataArray(
                 np.tile(_t, (1, *self.shape[1:])),
@@ -904,6 +1015,7 @@ class DataCube(BaseCube):
             include specification for vertical resolution in `Boxy` case,
             see :obj:_determine_strat_coordinates`.
         """
+        self._require_aligned_time_axes("Stratigraphy computation")
         if style == "mesh":
             self.strat_attr = MeshStratigraphyAttributes(elev=self[variable], **kwargs)
         elif style == "boxy":
@@ -1082,6 +1194,7 @@ class StratigraphyCube(BaseCube):
             raise NotImplementedError("Precomputed numpy array?")
         elif isinstance(data, DataCube):
             # i.e., creating from a DataCube
+            data._require_aligned_time_axes("StratigraphyCube")
             _elev = copy.deepcopy(data[stratigraphy_from])
 
             # set up coordinates of the array

@@ -1259,17 +1259,32 @@ def _determine_strat_coordinates(elev, z=None, dz=None, nz=None):
     elif not (dz is None):
         if dz <= 0:
             raise _valerr
-        max_dos = np.max(elev.data) + dz  # max depth of section, meters
-        min_dos = np.min(elev.data)  # min dos, meters
+        min_dos, max_dos = _finite_elevation_range(elev)
+        max_dos = max_dos + dz  # max depth of section, meters
         return np.arange(min_dos, max_dos, step=dz)
     elif not (nz is None):
         if nz <= 0:
             raise _valerr
-        max_dos = np.max(elev.data)
-        min_dos = np.min(elev.data)
+        min_dos, max_dos = _finite_elevation_range(elev)
         return np.linspace(min_dos, max_dos, num=nz + 1, endpoint=True)
     else:
         raise RuntimeError("No coordinates determined. Check inputs.")
+
+
+def _finite_elevation_range(elev):
+    """Minimum and maximum of an elevation array, ignoring NaN.
+
+    Elevation data commonly contains NaN (e.g., masked or unmeasured cells).
+    ``np.min`` and ``np.max`` return NaN in that case, which cannot be used
+    to build a vertical coordinate.
+    """
+    data = np.asarray(getattr(elev, "data", elev))
+    if not np.any(np.isfinite(data)):
+        raise ValueError(
+            "Cannot determine stratigraphy coordinates: the elevation array "
+            "contains no finite values."
+        )
+    return np.nanmin(data), np.nanmax(data)
 
 
 def _adjust_elevation_by_subsidence(elev, sigma_dist):
