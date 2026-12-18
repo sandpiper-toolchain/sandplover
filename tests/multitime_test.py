@@ -493,3 +493,42 @@ class TestMultiTimeStratigraphy:
         sec.show("eta", data="preserved", ax=ax[0])
         sec.show("rgb", data="spacetime", ax=ax[1])
         plt.close(fig)
+
+
+class TestStratigraphyWithNaNElevation:
+    """Elevation data with NaN (masked/unmeasured cells) must not break the
+    vertical coordinate determination."""
+
+    def _cube(self, nan_col=True):
+        t_topo = np.arange(0.0, 5.0)
+        t_img = np.arange(0.5, 5.0, 1.0)
+        y, x = np.arange(4.0), np.arange(6.0)
+        rng = np.random.default_rng(0)
+        eta = np.cumsum(rng.random((5, 4, 6)) * 0.01, axis=0)
+        if nan_col:
+            eta[:, 1, 0] = np.nan
+        img = rng.random((5, 4, 6))
+        return DataCube(
+            {
+                "eta": xr.DataArray(
+                    eta,
+                    dims=("time_topo", "y", "x"),
+                    coords={"time_topo": t_topo, "y": y, "x": x},
+                ),
+                "img": xr.DataArray(
+                    img,
+                    dims=("time_img", "y", "x"),
+                    coords={"time_img": t_img, "y": y, "x": x},
+                ),
+            }
+        )
+
+    def test_nan_elevation_multitime(self):
+        with pytest.warns(UserWarning, match="EXPERIMENTAL"):
+            cube = self._cube()
+        sc = StratigraphyCube.from_DataCube(cube, "eta", dz=0.005)
+        assert np.all(np.isfinite(sc.z))
+        # the all-NaN column has no preserved voxels, other columns do
+        assert not np.any(np.isfinite(sc["eta"].values[:, 1, 0]))
+        assert np.any(np.isfinite(sc["eta"].values[:, 0, 1]))
+        assert np.any(np.isfinite(sc["img"].values[:, 0, 1]))
