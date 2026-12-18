@@ -759,7 +759,9 @@ class TestCubeFromXarrayNonzeroOrigin:
         cube.stratigraphy_from("elevation")
         cube.register_section("dip", DipSection(distance=-0.5))
         fig, ax = plt.subplots()
-        cube.sections["dip"].show("elevation", style="lines", data="stratigraphy", ax=ax)
+        cube.sections["dip"].show(
+            "elevation", style="lines", data="stratigraphy", ax=ax
+        )
         assert np.all(np.isfinite(ax.get_ylim()))
         plt.close(fig)
 

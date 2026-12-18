@@ -415,9 +415,7 @@ class TestGetDisplayLimits:
         _cube = DataCube({"eta": _eta})
         _cube.stratigraphy_from("eta", dz=0.1)
         _cube.register_section("test", StrikeSection(distance_idx=5))
-        _lims = get_display_limits(
-            _cube.sections["test"]["eta"], data="stratigraphy"
-        )
+        _lims = get_display_limits(_cube.sections["test"]["eta"], data="stratigraphy")
         assert np.all(np.isfinite(_lims))
 
     def test_dsv_nostrat_get_display_limits_spacetime(self):
