@@ -141,6 +141,35 @@ def is_ndarray_or_xarray(data):
     return isinstance(data, (xr.core.dataarray.DataArray, np.ndarray))
 
 
+def extent_from_coords(dim0_coords, dim1_coords):
+    """Compute an imshow-style extent from 1D coordinate arrays.
+
+    The extent spans from the first coordinate to the last coordinate plus one
+    cell spacing, along each axis. The spacing is computed as a difference
+    of coordinates, so coordinates need not start at zero (they may also be
+    negative or descending).
+
+    Parameters
+    ----------
+    dim0_coords, dim1_coords : array-like
+        1D coordinates of the first (rows) and second (columns) dimension.
+
+    Returns
+    -------
+    extent : :obj:`list` of :obj:`float`
+        ``[dim1_start, dim1_end, dim0_end, dim0_start]``, for use with
+        ``imshow(..., extent=extent)`` and the default ``origin='upper'``.
+    """
+    d0 = np.asarray(dim0_coords, dtype=float)
+    d1 = np.asarray(dim1_coords, dtype=float)
+    return [
+        float(d1[0]),
+        float(d1[-1] + (d1[1] - d1[0])),
+        float(d0[-1] + (d0[1] - d0[0])),
+        float(d0[0]),
+    ]
+
+
 def curve_fit(data, fit="harmonic"):
     """Calculate curve fit given some data.
 

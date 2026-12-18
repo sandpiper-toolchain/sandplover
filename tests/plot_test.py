@@ -408,6 +408,18 @@ class TestGetDisplayLimits:
     scgolfcube.register_section("test", StrikeSection(distance_idx=5))
     ssv = scgolfcube.sections["test"]["velocity"]
 
+    def test_get_display_limits_stratigraphy_with_nan(self):
+        _golf = DataCube(golf_path)
+        _eta = np.array(_golf["eta"])
+        _eta[:, :, :5] = np.nan
+        _cube = DataCube({"eta": _eta})
+        _cube.stratigraphy_from("eta", dz=0.1)
+        _cube.register_section("test", StrikeSection(distance_idx=5))
+        _lims = get_display_limits(
+            _cube.sections["test"]["eta"], data="stratigraphy"
+        )
+        assert np.all(np.isfinite(_lims))
+
     def test_dsv_nostrat_get_display_limits_spacetime(self):
         _lims = get_display_limits(self.dsv_nostrat, data="spacetime")
         assert len(_lims) == 4

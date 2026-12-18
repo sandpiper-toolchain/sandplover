@@ -15,6 +15,7 @@ from sandplover.strat import _compute_elevation_to_preservation
 from sandplover.strat import _compute_preservation_to_cube
 from sandplover.strat import _compute_preservation_to_time_intervals
 from sandplover.strat import _determine_strat_coordinates
+from sandplover.utils import extent_from_coords
 
 # plotting utilities
 
@@ -531,7 +532,12 @@ def get_display_limits(VarInst, data=None, factor=1.5):
         elif data in VarInst.strat._stratigraphy_names:
             VarInst.strat._check_knows_stratigraphy()  # need to check explicitly
             _strata = np.copy(VarInst.strat.strat_attr["strata"])
-            return np.min(_S), np.max(_S), np.min(_strata), np.max(_strata) * factor
+            return (
+                np.min(_S),
+                np.max(_S),
+                np.nanmin(_strata),
+                np.nanmax(_strata) * factor,
+            )
         else:
             raise ValueError("Bad data argument: %s" % str(data))
 
@@ -979,12 +985,7 @@ def aerial_view(
     if isinstance(elevation_data, xr.core.dataarray.DataArray):
         d0, d1 = elevation_data.dims
         d0_arr, d1_arr = elevation_data[d0], elevation_data[d1]
-        _extent = [
-            d1_arr[0],  # dim1, 0
-            d1_arr[-1] + d1_arr[1],  # dim1, end + dx
-            d0_arr[-1] + d0_arr[1],  # dim0, end + dx
-            d0_arr[0],
-        ]  # dim0, 0
+        _extent = extent_from_coords(d0_arr, d1_arr)
     else:
         _extent = [0, elevation_data.shape[1], elevation_data.shape[0], 0]
 
@@ -1128,15 +1129,10 @@ def overlay_sparse_array(
     # get the extent to plot
     if "extent" in kwargs:
         _extent = kwargs.pop("extent")
-    if isinstance(sparse_array, xr.core.dataarray.DataArray):
+    elif isinstance(sparse_array, xr.core.dataarray.DataArray):
         d0, d1 = sparse_array.dims
         d0_arr, d1_arr = sparse_array[d0], sparse_array[d1]
-        _extent = [
-            d1_arr[0],  # dim1, 0
-            d1_arr[-1] + d1_arr[1],  # dim1, end + dx
-            d0_arr[-1] + d0_arr[1],  # dim0, end + dx
-            d0_arr[0],
-        ]  # dim0, 0
+        _extent = extent_from_coords(d0_arr, d1_arr)
     else:
         _extent = [0, sparse_array.shape[1], sparse_array.shape[0], 0]
 
