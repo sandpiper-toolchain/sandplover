@@ -223,6 +223,7 @@ class Planform(BasePlanform):
                     _exptype=type(BaseCube), _gottype=type(CubeInstance)
                 )
             )
+        CubeInstance._require_aligned_time_axes("Planform")
         self.cube = CubeInstance
         self._variables = self.cube.variables
         self.name = name  # use the setter to determine the _name
