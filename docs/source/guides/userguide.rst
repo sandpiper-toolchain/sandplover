@@ -149,6 +149,31 @@ This may not seem helpful at first, but it enables robust and consistent display
 To get a one-dimensional array of time coordinates for the `DataCube`, use :obj:`~sandplover.cube.DataCube.t`.
 
 
+Multiple time dimensions (experimental)
+=======================================
+
+.. warning::
+
+    Support for datasets with more than one time dimension is **experimental**.
+    A ``UserWarning`` is issued when such a dataset is loaded.
+
+Experimental data are often collected at different frequencies; for example, topography every hour and images every minute.
+The `sandsuet <https://github.com/sandpiper-toolchain/sandsuet>`_ specification allows this by giving each acquisition frequency its own time dimension and coordinate (e.g., ``time_topo`` and ``time_image``), with all variables sharing the same spatial dimensions.
+sandplover can load such NetCDF files, and dictionaries of `xarray.DataArray` objects with distinct time dimension names.
+
+For these datasets:
+
+* Each variable keeps its own time dimension, and :obj:`~sandplover.cube.BaseCube.time_dims` lists the names of the time dimensions.
+* :obj:`~sandplover.cube.DataCube.t` (and ``cube["time"]``) is the sorted *union* of all the time coordinates.
+  Indexing a variable by position along this union axis is not meaningful.
+  Instead, select data with ``xarray`` on the time dimension of the variable, for example ``cube["rgb"].sel(time_image=3600, method="nearest")``.
+  You are responsible for choosing the time dimension and value for each variable.
+* Coordinates that are not shared with the top-level variables (such as the time axis of a logger in an auxiliary group) are not interpreted by sandplover.
+* Planforms, sections, and stratigraphy are not yet supported for these cubes, and raise ``NotImplementedError``.
+* Only time dimensions may differ between variables.
+  Datasets with unaligned spatial coordinates, or with four-dimensional variables, raise ``NotImplementedError``.
+
+
 Manipulating Planform data
 ##########################
 

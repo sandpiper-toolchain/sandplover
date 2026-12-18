@@ -216,6 +216,7 @@ class BaseSection(abc.ABC):
         from sandplover.plan import Planform
 
         if issubclass(type(InputInstance), BaseCube):
+            InputInstance._require_aligned_time_axes("Section")
             self._underlying = InputInstance
             self._underlying_type = "cube"
             self._variables = InputInstance.variables

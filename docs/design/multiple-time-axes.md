@@ -38,77 +38,49 @@ Non-goals (this effort)
 - Interpolation in time.
 - Stratigraphy across mixed cadences (it stays tied to one elevation variable's axis).
 
-## 3. Data model
+## 3. Decisions from the maintainer discussion (17 Dec)
 
-### 3.1 Canonical layout (follows sandsuet)
+- **Same x/y, multiple time dimensions only.** Unaligned x/y and 4D variables raise `NotImplementedError`.
+- **The cube still wraps the whole dataset and is always one cube.** Single-time behavior must not change.
+- **`cube.t` is the union** (sorted, unique) of all time coordinates; `cube["time"]` and `T` follow it.
+- **Use xarray for selection.** Users pass the time dimension name and value for each variable (`.sel`, `.isel`); sandplover does not track which unrecognized coordinate is "time".
+- **No NaN scaffolding or reindexing** in the IO layer.
+- **Unrecognized coordinates/auxiliary variables stay unrecognized.** Users slice them themselves.
+- **Experimental is signaled by a `UserWarning` at load, docs, and a private `_time_axes_aligned` flag** on the cube.
+- **Do not add the sandsuet checker to sandplover.** Link it from the docs instead.
+- **Start with NetCDF files**; dicts of `DataArray`s with distinct time dimension names also work. Sibling groups with data only below the root get a clearer error.
 
-One dataset, top-level variables share the spatial dims, and each temporal cadence has its own time dimension with a same-named coordinate variable:
+## 4. Data model (Phase 0)
 
-```
-dims:  time_topo (24), time_img (1440), y, x
-coords: time_topo, time_img, y, x           # all in the same absolute units
-vars:  eta(time_topo, y, x), rgb(time_img, y, x)
-aux/   sea_level(time_topo)                  # optional, time-only
-```
+Canonical layout follows sandsuet: one dataset, top-level variables share `y`, `x`, each cadence has its own time dimension and coordinate (`time_topo`, `time_img`).
 
-Sibling groups each carrying their own `time` are not the spec's model (spec 1a-c: the top level holds the essential variables; groups hold auxiliary data). They should produce a clear error, not "no coordinates".
+Dimension classification (`sandplover.io._classify_dims`) works on the *variables'* dimensions, not on the number of coordinates:
 
-### 3.2 Variable-to-time-axis map
+1. any variable with more than 3 dimensions: `NotImplementedError` (4D);
+2. no 3D variable: `NotImplementedError`;
+3. 3D variables with different spatial dimensions: `NotImplementedError`;
+4. otherwise the distinct leading dimensions are the time dimensions. One means the standard case; more than one means the experimental case.
 
-At load, compute `cube.time_axes`: an ordered mapping of temporal dimension name to its coordinate (1-D, monotonically increasing), and `cube.variable_time_axis`: variable name to the temporal dimension it uses. A dimension is temporal if it is dim 0 of a variable, per spec 4 (time is the first dimension). Spatial dims (dim1, dim2) must be identical across all 3D top-level variables, and this is validated.
+IO handlers (`NetCDFIO`, `DictionaryIO`) expose `time_dims`. `dims` keeps the first time dimension plus the two spatial dimensions. For dictionaries, two arrays that share a time dimension *name* but differ in coordinates raise (this used to be silent); unlabeled arrays with different shapes raise.
 
-### 3.3 Primary time axis
-
-The cube has one primary time axis. It drives `cube.t`, `cube.T`, `cube["time"]`, the `Planform`/`Section` defaults and stratigraphy, exactly as today.
-
-- Constructor argument `time_axis=None`.
-- Default resolution: the axis of the stratigraphy variable if `stratigraphy_from` is given; otherwise the first temporal dimension found in dataset order.
-- With a single time axis, behavior is identical to today (the common case, so no user-visible change).
-
-Setting `time_axis` to a dimension name selects another axis as primary.
-
-## 4. Behavior changes
-
-### 4.1 Instantiation (phase 1, satisfies #219)
-Issue a `UserWarning` when variables sharing a dimension role have different shapes or coordinates, naming the variables and dimensions, stating that multiple time axes are experimental/partially supported. The warning applies to file, DataTree and dict inputs. The dict-input case (silently wrong today) becomes a warning in phase 1 and is handled properly in phase 2. Docs get an "Experimental: multiple time axes" note.
-
-### 4.2 Loading (phase 2)
-- `NetCDFIO.connect()` stops counting coordinates. It identifies dimensions from the 3D variables, finds the temporal dims, and records the map from 3.2.
-- Sibling-group-with-own-time layouts raise a specific error that explains the sandsuet layout.
-- `DictionaryIO` validates all DataArrays against the spatial reference and builds the same map instead of silently using the first array.
-- `cube[var]` returns the variable on its own time axis (no reindexing).
-
-### 4.3 Selecting by time (phase 3)
-- `Planform(cube, t=...)`/`idx=...`: `t` is resolved per variable to the nearest sample on that variable's axis. The match is accepted only if `|t_found - t| <= tolerance`. Default tolerance: half the local sample spacing of that axis; override with `tolerance=`. Out of tolerance: raise by default, or `NaN`-fill/warn with an option (to decide).
-- `idx=` refers to the primary axis. Selecting by index for another axis requires `variable_idx`/axis-qualified selection (API to decide).
-- `Section` slices each variable on its own time axis. Multi-variable plotting aligns by absolute time, not by index.
-- `cube["time"]` stays the primary axis. A new accessor, `cube.time_of(var)`, returns a variable's own time coordinate.
-- Stratigraphy keeps using one elevation variable and requires `prop` variables on that variable's axis, with a clear error otherwise.
-
-### 4.4 Auxiliary time-only variables
-Aux variables may have their own time dimension. They are exposed through `cube.aux` unchanged, and `cube.time_of` / nearest-time lookup work on them too.
+Cubes expose `time_dims`, keep `_time_axes_aligned`, and build `dim0_coords`/`t` as the union when not aligned. Variables are returned on their own time dimension, unchanged.
 
 ## 5. Phasing
 
-| Phase | Content | Done when |
+| Phase | Content | Status |
 |---|---|---|
-| 0 | This spec; align with maintainers | Agreed |
-| 1 | #219: warning on mismatched shapes at instantiation, docs note, tests | Warning issued for file/DataTree/dict; docs updated; tests assert warning text and non-warning for the single-axis case |
-| 2 | Loader/model: fix the coordinate-count check, build the map, `time_axis=`, `time_of`, dict validation | Flat multi-time file and dict load with correct shapes; single-axis tests unchanged |
-| 3 | Time-aware selection in `Planform`/`Section`, tolerance | Mixed-cadence planform returns each variable at its nearest time |
-| 4 | Optional: masks/mobility, plotting helpers, other time handling | As needed |
+| 0 | IO relaxation, validation, `NotImplementedError` for unsupported cases, union `t`, experimental warning and docs, guards on Planform/Section/stratigraphy | Implemented on this branch |
+| 1 | Make coordinate-based selection (xarray `.sel`/`.isel`) the mechanism in cube indexing, planforms and sections, with per-variable time dimension mapping | Not started |
+| 2 | Stratigraphy: align variables by coordinate matching via xarray rather than by index | Not started |
 
-## 6. Risks and open questions
+## 6. Open questions
 
-1. Out-of-tolerance handling in `Planform` (raise vs NaN vs warn).
-2. API for index-based selection on a non-primary axis.
-3. Time-only auxiliary variables with no matching top-level axis.
-4. Overlap with in-flight work on `aux`/`auxdata`, which this design touches (`cube.aux`).
-5. Consistency with `sandsuet-checker` so that the #219 warning and the checker agree on what is "compliant".
-6. Test data: needs a small synthetic multi-cadence fixture and, ideally, a real sandsuet multi-cadence sample.
+1. Phase 1: which sandplover objects (`Planform`, `Section`, masks, mobility) get coordinate-based, per-variable time selection, and what is the default `method`/`tolerance` passed to xarray?
+2. Whether `DataCube` should accept an `xr.DataTree` object directly (it takes a path, dict or cube today).
+3. How `cube.shape` and `Planform(idx=...)` should be interpreted on the union axis once Phase 1 lands.
+4. Whether the `StratigraphyCube`-from-`DataCube` path should align by coordinate (Phase 2) or require all participating variables on one time dimension.
+5. A real multi-cadence sandsuet sample dataset for the docs and tests (current tests use small synthetic data).
 
-## 7. Testing plan
+## 7. Testing
 
-- Synthetic fixtures: flat multi-time file, dict, sibling-group file (error path), mismatched spatial dims (error), single-axis regression.
-- Phase 1: warning text, no warning on single-axis data.
-- Phase 3: nearest-time selection with and without tolerance violation.
+Phase 0 tests live in `tests/multitime_test.py` and use synthetic data: single-axis backward compatibility (no warning, unchanged shapes, planforms and sections still work), flat multi-time files, dicts, and each unsupported layout (4D variable, unaligned x/y, data only in child groups, same-named time dimension with different coordinates, unlabeled arrays of different shape).
