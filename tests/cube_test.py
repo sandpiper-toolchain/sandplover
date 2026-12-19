@@ -1,5 +1,6 @@
 import unittest.mock as mock
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import xarray as xr
@@ -14,6 +15,8 @@ from sandplover.sample_data.sample_data import _get_landsat_path
 from sandplover.sample_data.sample_data import _get_rcm8_path
 from sandplover.sample_data.sample_data import rcm8
 from sandplover.section import BaseSection
+from sandplover.section import DipSection
+from sandplover.section import PathSection
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
 
@@ -677,6 +680,89 @@ class TestCubesFromDictionary:
         assert cube.shape == (len(dims["t_ax"]), len(dims["y_ax"]), len(dims["x_ax"]))
         # dimension names also respect the provided order
         assert cube._dataio.dims == list(dims.keys())
+
+
+class TestCubeFromXarrayNonzeroOrigin:
+    """Cubes built from xarray in a dict, with coordinates not starting at 0."""
+
+    nt, ny, nx = 5, 12, 20
+    t = np.arange(1, nt + 1) * 150.0
+    y = np.linspace(-0.75, 0.75, ny)
+    x = np.linspace(-1.0, 0.1, nx)
+    dy = y[1] - y[0]
+    dx = x[1] - x[0]
+
+    def _make_da(self, nan=False):
+        rng = np.random.default_rng(0)
+        _arr = np.cumsum(rng.random((self.nt, self.ny, self.nx)), axis=0)
+        if nan:
+            _arr[:, :3, :] = np.nan
+        return xr.DataArray(
+            _arr.astype("float32"),
+            dims=("time", "y", "x"),
+            coords={"time": self.t, "y": self.y, "x": self.x},
+            name="elevation",
+        )
+
+    def test_extent_uses_coordinate_spacing(self):
+        cube = DataCube({"elevation": self._make_da()})
+        _x0, _x1, _y1, _y0 = cube.extent
+        assert _x0 == pytest.approx(self.x[0])
+        assert _x1 == pytest.approx(self.x[-1] + self.dx)
+        assert _y0 == pytest.approx(self.y[0])
+        assert _y1 == pytest.approx(self.y[-1] + self.dy)
+        # width and height are the full domain, to within a cell
+        assert (_x1 - _x0) == pytest.approx(self.x[-1] - self.x[0] + self.dx)
+        assert (_y1 - _y0) == pytest.approx(self.y[-1] - self.y[0] + self.dy)
+
+    def test_z_is_dataarray(self):
+        cube = DataCube({"elevation": self._make_da()})
+        assert isinstance(cube.z, xr.DataArray)
+        assert cube.z.dims == ("time",)
+
+    def test_section_getitem(self):
+        cube = DataCube({"elevation": self._make_da()})
+        cube.register_section("dip", DipSection(distance=-0.5))
+        _sec = cube.sections["dip"]["elevation"]
+        assert _sec.dims == ("time", "s")
+        assert _sec.shape[0] == self.nt
+
+    def test_time_variable_renamed_dim0(self):
+        cube = DataCube({"elevation": self._make_da()})
+        _time = cube["time"]
+        assert _time.shape == cube.shape
+        assert np.all(_time[:, 0, 0].values == self.t)
+        assert np.all(_time[2, :, :].values == self.t[2])
+
+    def test_section_show_time_lines_with_nan(self):
+        cube = DataCube({"elevation": self._make_da(nan=True)})
+        cube.stratigraphy_from("elevation")
+        cube.register_section("strike", StrikeSection(distance=0.0))
+        fig, ax = plt.subplots()
+        cube.sections["strike"].show("time", style="lines", data="stratigraphy", ax=ax)
+        assert np.all(np.isfinite(ax.get_ylim()))
+        plt.close(fig)
+
+    def test_path_section_from_list(self):
+        cube = DataCube({"elevation": self._make_da()})
+        _path = [[-0.5, -0.9], [0.0, -0.5], [0.4, -0.1]]  # (dim1=y, dim2=x)
+        cube.register_section("path", PathSection(path=_path))
+        _sec = cube.sections["path"]
+        assert _sec["elevation"].dims == ("time", "s")
+        # vertices land on the nearest cells to the requested coordinates
+        assert np.allclose(_sec.vertices[:, 0], [-0.5, 0.0, 0.4], atol=self.dy)
+        assert np.allclose(_sec.vertices[:, 1], [-0.9, -0.5, -0.1], atol=self.dx)
+
+    def test_section_show_stratigraphy_lines_with_nan(self):
+        cube = DataCube({"elevation": self._make_da(nan=True)})
+        cube.stratigraphy_from("elevation")
+        cube.register_section("dip", DipSection(distance=-0.5))
+        fig, ax = plt.subplots()
+        cube.sections["dip"].show(
+            "elevation", style="lines", data="stratigraphy", ax=ax
+        )
+        assert np.all(np.isfinite(ax.get_ylim()))
+        plt.close(fig)
 
 
 class TestReadMetaFallbacks:

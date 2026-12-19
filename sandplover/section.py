@@ -893,8 +893,11 @@ class PathSection(BaseSection):
         if (not (path is None)) and (not (path_idx is None)):
             raise ValueError("Cannot specify both `path` and `path_idx`.")
 
-        self._input_path = path
-        self._input_path_idx = path_idx
+        # accept lists / list-of-lists / DataArrays, not only ndarrays
+        self._input_path = None if path is None else np.asarray(path, dtype=float)
+        self._input_path_idx = (
+            None if path_idx is None else np.asarray(path_idx, dtype=int)
+        )
 
         super().__init__("path", *args, **kwargs)
 
