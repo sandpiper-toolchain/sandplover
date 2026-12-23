@@ -1902,6 +1902,7 @@ class TestDepositMask:
         assert depositmask.mask_type == "deposit"
         assert depositmask._mask.dtype == bool
 
+
 class TestErosionMask:
     """Tests associated with the ErosionMask class."""
 
@@ -2012,4 +2013,3 @@ class TestErosionMask:
         assert erosionmask._input_flag == "cube"
         assert erosionmask.mask_type == "erosion"
         assert erosionmask._mask.dtype == bool
-

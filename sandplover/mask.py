@@ -2672,6 +2672,7 @@ class DepositMask(BaseMask):
         deposit = (elevation_array - background_array) > self._elevation_tolerance
         self._mask[:] = deposit
 
+
 class ErosionMask(BaseMask):
     """Create an `ErosionMask` from an array.
 
@@ -2789,4 +2790,4 @@ class ErosionMask(BaseMask):
     def _compute_mask(self, elevation_array, background_array):
         """Compute the erosion mask."""
         erosion = (elevation_array - background_array) < -self._elevation_tolerance
-        self._mask[:] = erosion      
+        self._mask[:] = erosion
