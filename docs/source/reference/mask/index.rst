@@ -32,4 +32,5 @@ Mask classes
     BaseMask
     ThresholdValueMask
     DepositMask
+    ErosionMask
     GeometricMask

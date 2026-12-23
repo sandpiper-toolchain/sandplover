@@ -15,6 +15,7 @@ from sandplover.mask import ChannelMask
 from sandplover.mask import DepositMask
 from sandplover.mask import EdgeMask
 from sandplover.mask import ElevationMask
+from sandplover.mask import ErosionMask
 from sandplover.mask import FlowMask
 from sandplover.mask import GeometricMask
 from sandplover.mask import LandMask
@@ -1900,3 +1901,115 @@ class TestDepositMask:
         assert depositmask._input_flag == "cube"
         assert depositmask.mask_type == "deposit"
         assert depositmask._mask.dtype == bool
+
+
+class TestErosionMask:
+    """Tests associated with the ErosionMask class."""
+
+    def test_default_tolerance_no_background(self):
+        """Test that instantiation works for an array."""
+        # define the mask
+        erosionmask = ErosionMask(golfcube["eta"][-1, :, :])
+
+        compval = 0 - erosionmask._elevation_tolerance
+
+        # make assertions
+        assert erosionmask._elevation_tolerance == 0.1  # check default
+        assert (
+            erosionmask._mask.data.sum()
+            == (golfcube["eta"][-1, :, :] < compval).data.sum()
+        )
+
+        assert erosionmask._input_flag == "array"
+        assert erosionmask.mask_type == "erosion"
+        assert erosionmask._mask.dtype == bool
+
+    def test_default_tolerance_background_array(self):
+        """Test that instantiation works for an array."""
+        # define the mask
+        erosionmask = ErosionMask(
+            golfcube["eta"][-1, :, :], background_value=golfcube["eta"][0, :, :]
+        )
+
+        with pytest.raises(TypeError):
+            # fails without specifying key name
+            _ = ErosionMask(golfcube["eta"][-1, :, :], golfcube["eta"][0, :, :])
+
+        # make assertions
+        assert erosionmask._elevation_tolerance == 0.1  # check default
+
+        assert erosionmask._input_flag == "array"
+        assert erosionmask.mask_type == "erosion"
+        assert erosionmask._mask.dtype == bool
+
+    def test_default_tolerance_background_float(self):
+        """Test that instantiation works for a float background."""
+        # define the mask
+        erosionmask = ErosionMask(golfcube["eta"][-1, :, :], background_value=-1)
+
+        with pytest.raises(TypeError):
+            # fails without specifying key name
+            _ = ErosionMask(golfcube["eta"][-1, :, :], -1)
+
+        compval = -1 - erosionmask._elevation_tolerance
+
+        assert (
+            erosionmask._mask.data.sum()
+            == (golfcube["eta"][-1, :, :] < compval).data.sum()
+        )
+        assert erosionmask._elevation_tolerance == 0.1  # check default
+
+        assert erosionmask._input_flag == "array"
+        assert erosionmask.mask_type == "erosion"
+        assert erosionmask._mask.dtype == bool
+
+    def test_known_values(self):
+        """Test the mask on a small grid with a known answer."""
+        # columns: delta top (built up), bare floor (no change), channel (cut down)
+        background = np.array([[-5.0, -1.0, -3.0], [-5.0, -1.0, -3.0]])
+        elevation = np.array([[0.2, -1.0, -4.0], [0.2, -1.0, -4.0]])
+
+        erosionmask = ErosionMask(elevation, background_value=background)
+
+        expected = np.array([[False, False, True], [False, False, True]])
+        assert np.array_equal(np.array(erosionmask.mask), expected)
+
+    def test_elevation_tolerance(self):
+        """Test that a larger tolerance ignores smaller drops in the bed."""
+        background = np.zeros((2, 2))
+        elevation = np.array([[-0.5, -2.0], [0.0, -0.05]])
+
+        defaulterosionmask = ErosionMask(elevation, background_value=background)
+        erosionmask = ErosionMask(
+            elevation, background_value=background, elevation_tolerance=1
+        )
+
+        assert erosionmask._elevation_tolerance == 1  # check NOT default
+        assert np.array_equal(
+            np.array(defaulterosionmask.mask),
+            np.array([[True, True], [False, False]]),
+        )
+        assert np.array_equal(
+            np.array(erosionmask.mask), np.array([[False, True], [False, False]])
+        )
+
+    def test_from_array(self):
+        """Test that from_array sets the mask directly."""
+        _arr = np.array([[1, 0], [0, 1]])
+        erosionmask = ErosionMask.from_array(_arr)
+
+        assert erosionmask.mask_type == "erosion"
+        assert erosionmask._mask.dtype == bool
+        assert np.array_equal(np.array(erosionmask.mask), _arr.astype(bool))
+
+    @pytest.mark.xfail(
+        raises=NotImplementedError, strict=True, reason="Have not implemented pathway."
+    )
+    def test_default_vals_cube(self):
+        """Test that instantiation works for a cube."""
+        # define the mask
+        erosionmask = ErosionMask(golfcube, t=-1)
+        # make assertions
+        assert erosionmask._input_flag == "cube"
+        assert erosionmask.mask_type == "erosion"
+        assert erosionmask._mask.dtype == bool
