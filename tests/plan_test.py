@@ -1,5 +1,6 @@
 import sys
 import unittest.mock as mock
+import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -17,6 +18,7 @@ from sandplover.plan import Planform
 from sandplover.plan import _determine_equally_spaced_azimuths
 from sandplover.plan import _get_channel_starts_and_ends
 from sandplover.plan import compute_channel_depth
+from sandplover.plan import compute_channel_slope
 from sandplover.plan import compute_channel_width
 from sandplover.plan import compute_land_area
 from sandplover.plan import compute_shoreline_distance
@@ -1202,3 +1204,117 @@ class TestComputeSurfaceDepositAge:
         sfc_date_m1 = compute_surface_deposit_time(self.golfcube, surface_idx=-1)
         # check that the idx wrapping functionality works
         assert np.all(sfc_date_m1 >= 0)
+
+
+class TestComputeChannelSlope:
+    """A straight channel along columns, with a known bed slope of 0.01."""
+
+    channel = np.zeros((40, 100), dtype=bool)
+    channel[18:23, :] = True
+    eta = np.tile(-0.01 * np.arange(100.0), (40, 1))
+    depth = np.ones((40, 100))
+    shore = np.zeros((40, 100), dtype=bool)
+    shore[:, 90] = True
+    origin = (20, 0)
+
+    def compute(self, **kwargs):
+        args = {
+            "channelmask": self.channel,
+            "elevation_data": self.eta,
+            "depth_data": self.depth,
+            "shorelinemask": self.shore,
+            "origin": self.origin,
+            **kwargs,
+        }
+        return compute_channel_slope(**args)
+
+    def test_known_slope(self):
+        assert self.compute() == pytest.approx(0.01)
+
+    def test_pixel_size(self):
+        assert self.compute(pixel_size=10) == pytest.approx(0.001)
+        assert self.compute(pixel_size=(10, 10)) == pytest.approx(0.001)
+
+    def test_spacing_from_coordinates(self):
+        eta = xr.DataArray(
+            self.eta,
+            dims=("x", "y"),
+            coords={"x": 10 * np.arange(40), "y": 10 * np.arange(100)},
+        )
+        assert self.compute(elevation_data=eta) == pytest.approx(0.001)
+
+    def test_mask_objects(self):
+        slope = self.compute(
+            channelmask=ChannelMask.from_array(self.channel),
+            shorelinemask=ShorelineMask.from_array(self.shore),
+            landmask=LandMask.from_array(np.ones_like(self.channel)),
+        )
+        assert slope == pytest.approx(0.01)
+
+    def test_return_details(self):
+        slope, details = self.compute(return_details=True)
+        assert details["ok"]
+        assert details["abs_slope"] == slope
+        assert details["mean_slope"] == pytest.approx(-slope)
+        assert details["pixel_spacing"] == (1.0, 1.0)
+        assert details["n_pts"] == len(details["path_coords"]) == len(details["s"])
+
+    @pytest.mark.parametrize("missing", [np.nan, np.inf])
+    @pytest.mark.parametrize("columns", [[50], [50, 51, 52], slice(None)])
+    def test_nonfinite_depth(self, missing, columns):
+        depth = self.depth.copy()
+        depth[:, columns] = missing
+        assert self.compute(depth_data=depth) == pytest.approx(0.01)
+
+    def test_origin_far_from_centerline_warns(self):
+        with pytest.warns(UserWarning, match=r"No channel centerline pixel within"):
+            slope = self.compute(origin=(0, 0))
+        assert slope == pytest.approx(0.01)
+
+    def test_inlet_radius(self):
+        # a large enough radius reaches the channel without a warning
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            slope = self.compute(origin=(0, 0), inlet_radius=25)
+        assert slope == pytest.approx(0.01)
+
+    def test_shoreline_dilation(self):
+        # a shoreline beside the channel is only reached after dilation
+        shore = np.zeros_like(self.shore)
+        shore[17, 90] = True
+        assert self.compute(shorelinemask=shore) == pytest.approx(0.01)
+        with pytest.warns(UserWarning, match=r"No reachable shoreline"):
+            slope = self.compute(shorelinemask=shore, shoreline_dilation=0)
+        assert np.isnan(slope)
+
+    def test_min_outlet_fraction(self):
+        with pytest.warns(UserWarning, match=r"No reachable shoreline"):
+            slope = self.compute(min_outlet_fraction=1.0)
+        assert np.isnan(slope)
+
+    def test_empty_channelmask(self):
+        with pytest.warns(UserWarning, match=r"Insufficient channel centerline"):
+            slope, details = self.compute(
+                channelmask=np.zeros_like(self.channel), return_details=True
+            )
+        assert np.isnan(slope)
+        assert not details["ok"]
+
+    def test_golf_data(self):
+        golf = golf_sandsuet()
+        eta = golf["eta"][-1, :, :]
+        slope = compute_channel_slope(
+            ChannelMask(
+                eta,
+                golf["velocity"][-1, :, :],
+                elevation_threshold=0,
+                flow_threshold=0.3,
+            ),
+            eta,
+            golf["depth"][-1, :, :],
+            ShorelineMask(eta, elevation_threshold=0),
+            origin=(int(golf.aux["L0"]), int(golf.aux["CTR"])),
+            landmask=LandMask(eta, elevation_threshold=0),
+        )
+        assert np.isfinite(slope)
+        assert slope > 0
