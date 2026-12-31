@@ -8,10 +8,8 @@ import xarray as xr
 
 from sandplover.io import DictionaryIO
 from sandplover.io import NetCDFIO
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.sample_data.sample_data import _get_landsat_path
 
-golf_path = _get_golf_path()
 hdf_path = _get_landsat_path()
 
 
@@ -21,7 +19,7 @@ hdf_path = _get_landsat_path()
 
 
 @pytest.fixture
-def golf_io():
+def golf_io(golf_path):
     """Fresh NetCDFIO from the golf dataset."""
     return NetCDFIO(golf_path)
 
@@ -75,7 +73,7 @@ class TestNetCDFIO:
         assert len(golf_io._in_memory_variables) == 0
 
     @pytest.mark.xfail()
-    def test_netcdf_io_intomemory_direct(self):
+    def test_netcdf_io_intomemory_direct(self, golf_path):
         # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
@@ -95,7 +93,7 @@ class TestNetCDFIO:
         assert sys.getsizeof(_arr) > 1000
 
     @pytest.mark.xfail()
-    def test_netcdf_io_intomemory_read(self):
+    def test_netcdf_io_intomemory_read(self, golf_path):
         # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
@@ -137,9 +135,9 @@ class TestNetCDFIO:
             with pytest.raises(error):
                 NetCDFIO(path)
 
-    def test_readvar_intomemory(self):
-        # Needs auxdata_path="meta"; cannot use the shared fixture.
-        netcdf_io = NetCDFIO(golf_path, auxdata_path="meta")
+    def test_readvar_intomemory(self, golf_meta_path):
+        # Needs the legacy file's auxdata_path="meta" group; use golf_meta_path.
+        netcdf_io = NetCDFIO(golf_meta_path, auxdata_path="meta")
         assert netcdf_io._in_memory_variables == {}
 
         netcdf_io.read("eta")

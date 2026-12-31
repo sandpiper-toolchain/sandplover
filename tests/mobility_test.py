@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from sandplover.cube import DataCube
 from sandplover.mask import ChannelMask
 from sandplover.mask import LandMask
 from sandplover.mobility import _calculate_temporal_linear_slope
@@ -15,31 +14,17 @@ from sandplover.mobility import calculate_planform_overlap
 from sandplover.mobility import calculate_reworking_fraction
 from sandplover.mobility import channel_presence
 from sandplover.mobility import check_inputs
-from sandplover.sample_data.sample_data import _get_golf_path
-
-golf_path = _get_golf_path()
-
-
-# ---------------------------------------------------------------------------
-# Shared fixtures
-# ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
-def golf_cube():
-    """Fresh DataCube from the golf dataset."""
-    return DataCube(golf_path)
-
-
-@pytest.fixture(scope="module")
-def chmask_list(golf_cube):
+def chmask_list(golf_readonly):
     """Three ChannelMask objects for timesteps 20-22."""
     result = []
     for i in range(20, 23):
         result.append(
             ChannelMask(
-                golf_cube["eta"][i, :, :],
-                golf_cube["velocity"][i, :, :],
+                golf_readonly["eta"][i, :, :],
+                golf_readonly["velocity"][i, :, :],
                 elevation_threshold=0,
                 flow_threshold=0.3,
             )
@@ -48,11 +33,11 @@ def chmask_list(golf_cube):
 
 
 @pytest.fixture(scope="module")
-def landmask_list(golf_cube):
+def landmask_list(golf_readonly):
     """Three LandMask objects for timesteps 20-22."""
     result = []
     for i in range(20, 23):
-        result.append(LandMask(golf_cube["eta"][i, :, :], elevation_threshold=0))
+        result.append(LandMask(golf_readonly["eta"][i, :, :], elevation_threshold=0))
     return result
 
 

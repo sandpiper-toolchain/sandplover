@@ -65,36 +65,30 @@ hcirc.flat[in_idx] = True
 
 
 @pytest.fixture(scope="module")
-def golf_cube():
-    """DataCube from the golf dataset."""
-    return golf_sandsuet()
-
-
-@pytest.fixture(scope="module")
-def golf_origin(golf_cube):
+def golf_origin(golf_readonly):
     """Origin point (physical coords) for the golf delta source."""
     return (
-        np.array([golf_cube.aux["L0"].data, golf_cube.aux["CTR"].data])
-        * golf_cube.aux["dx"].data
+        np.array([golf_readonly.aux["L0"].data, golf_readonly.aux["CTR"].data])
+        * golf_readonly.aux["dx"].data
     )
 
 
 @pytest.fixture(scope="module")
-def land_mask_trimmed(golf_cube):
+def land_mask_trimmed(golf_readonly):
     """LandMask for the final timestep, trimmed by L0; used by TestDeltaArea."""
     lm = LandMask(
-        golf_cube["eta"][-1, :, :],
-        elevation_threshold=golf_cube.aux["H_SL"][-1],
+        golf_readonly["eta"][-1, :, :],
+        elevation_threshold=golf_readonly.aux["H_SL"][-1],
         elevation_offset=-0.5,
     )
-    lm.trim_mask(length=golf_cube.aux["L0"].data + 1)
+    lm.trim_mask(length=golf_readonly.aux["L0"].data + 1)
     return lm
 
 
 @pytest.fixture(scope="module")
-def oap_trimmed(golf_cube):
+def oap_trimmed(golf_readonly):
     """OpeningAnglePlanform built from a trimmed ElevationMask at t=-1."""
-    em = ElevationMask(golf_cube["eta"][-1, :, :], elevation_threshold=0)
+    em = ElevationMask(golf_readonly["eta"][-1, :, :], elevation_threshold=0)
     em.trim_mask(value=1, length=3)
     return OpeningAnglePlanform.from_mask(em)
 
@@ -112,50 +106,50 @@ def shore_mask_from_oap(oap_trimmed):
 
 
 @pytest.fixture(scope="module")
-def shore_mask_last(golf_cube):
+def shore_mask_last(golf_readonly):
     """ShorelineMask for the final timestep, trimmed by 4."""
-    sm = ShorelineMask(golf_cube["eta"][-1, :, :], elevation_threshold=0)
+    sm = ShorelineMask(golf_readonly["eta"][-1, :, :], elevation_threshold=0)
     sm.trim_mask(length=4)
     return sm
 
 
 @pytest.fixture(scope="module")
-def shore_mask_first(golf_cube):
+def shore_mask_first(golf_readonly):
     """ShorelineMask for the first timestep, trimmed by 4."""
-    sm = ShorelineMask(golf_cube["eta"][0, :, :], elevation_threshold=0)
+    sm = ShorelineMask(golf_readonly["eta"][0, :, :], elevation_threshold=0)
     sm.trim_mask(length=4)
     return sm
 
 
 @pytest.fixture(scope="module")
-def shore_mask_offset(golf_cube):
+def shore_mask_offset(golf_readonly):
     """ShorelineMask with elevation_offset=-0.5 for the final timestep."""
     return ShorelineMask(
-        golf_cube["eta"][-1, :, :], elevation_threshold=0, elevation_offset=-0.5
+        golf_readonly["eta"][-1, :, :], elevation_threshold=0, elevation_offset=-0.5
     )
 
 
 @pytest.fixture(scope="module")
-def shore_mask_initial(golf_cube):
+def shore_mask_initial(golf_readonly):
     """ShorelineMask for the first timestep (no trim)."""
-    return ShorelineMask(golf_cube["eta"][0], elevation_threshold=0)
+    return ShorelineMask(golf_readonly["eta"][0], elevation_threshold=0)
 
 
 @pytest.fixture(scope="module")
-def channel_mask_last(golf_cube):
+def channel_mask_last(golf_readonly):
     """ChannelMask for the final timestep."""
     return ChannelMask(
-        golf_cube["eta"][-1, :, :],
-        golf_cube["velocity"][-1, :, :],
+        golf_readonly["eta"][-1, :, :],
+        golf_readonly["velocity"][-1, :, :],
         elevation_threshold=0,
         flow_threshold=0.3,
     )
 
 
 @pytest.fixture(scope="module")
-def circular_section(golf_cube):
+def circular_section(golf_readonly):
     """CircularSection at radius_idx=40."""
-    return CircularSection(golf_cube, radius_idx=40)
+    return CircularSection(golf_readonly, radius_idx=40)
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +216,6 @@ class TestPlanform:
         assert np.all(plnfrm2["time"] == golfcubestrat["time"][plnfrm2.idx, :, :])
         assert np.all(plnfrm3["time"] == golfstrat["time"][plnfrm3.idx, :, :])
 
-    @pytest.mark.skip_windows_tcl
     def test_Planform_private_show(self):
         """Doesn't actually check the plots,
         just checks that the function runs.
@@ -259,7 +252,6 @@ class TestPlanform:
         plnfrm._show(_field, ax=ax, cmap="cividis")
         plt.close()
 
-    @pytest.mark.skip_windows_tcl
     def test_Planform_public_show(self):
         golfcube = golf_sandsuet()
         plnfrm = Planform(golfcube, idx=-1)
@@ -339,7 +331,6 @@ class TestOpeningAnglePlanform:
         with pytest.raises(TypeError):
             OpeningAnglePlanform(golf_cube["eta"][-1, :, :].data)
 
-    @pytest.mark.skip_windows_tcl
     def test_show_and_errors(self, golf_cube):
         oap = OpeningAnglePlanform.from_elevation_data(
             golf_cube["eta"][-1, :, :], elevation_threshold=0

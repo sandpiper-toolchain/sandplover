@@ -9,7 +9,6 @@ from sandplover.cube import StratigraphyCube
 from sandplover.plan import BasePlanform
 from sandplover.plan import Planform
 from sandplover.sample_data.sample_data import _get_aeolian_path
-from sandplover.sample_data.sample_data import _get_golf_sandsuet_path
 from sandplover.sample_data.sample_data import _get_landsat_path
 from sandplover.sample_data.sample_data import _get_rcm8_path
 from sandplover.sample_data.sample_data import rcm8
@@ -17,7 +16,6 @@ from sandplover.section import BaseSection
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
 
-golf_path = _get_golf_sandsuet_path()
 aeolian_path = _get_aeolian_path()
 hdf_path = _get_landsat_path()
 
@@ -28,13 +26,7 @@ hdf_path = _get_landsat_path()
 
 
 @pytest.fixture
-def golf_cube():
-    """Fresh DataCube from the golf dataset (no stratigraphy)."""
-    return DataCube(golf_path)
-
-
-@pytest.fixture
-def golf_with_strat():
+def golf_with_strat(golf_path):
     """DataCube from the golf dataset with mesh stratigraphy pre-computed."""
     cube = DataCube(golf_path)
     cube.stratigraphy_from("eta", dz=0.1)
@@ -42,7 +34,7 @@ def golf_with_strat():
 
 
 @pytest.fixture
-def golf_strat_pair():
+def golf_strat_pair(golf_path):
     """Linked (DataCube, StratigraphyCube) pair built from the golf dataset."""
     data = DataCube(golf_path)
     strat = StratigraphyCube.from_DataCube(data, dz=0.1)
@@ -69,14 +61,16 @@ class TestDataCubeInitializationArguments:
         # NO SAMPLE DATA AVAILABLE TO TEST
         pass
 
-    def test_initializing_without_argument_warns_autodetect(self, mock_netcdfio):
+    def test_initializing_without_argument_warns_autodetect(
+        self, mock_netcdfio, golf_path
+    ):
         with pytest.raises(ValueError, match="Could not infer 3-D dimensions"):
             # the functions following instantiation will error out, so just
             # check that argument was passed to io
             DataCube(golf_path)
         mock_netcdfio.assert_called_once_with(data_path=mock.ANY, auxdata_path=None)
 
-    def test_initializing_with_argument(self, mock_netcdfio):
+    def test_initializing_with_argument(self, mock_netcdfio, golf_path):
         with pytest.raises(ValueError, match="Could not infer 3-D dimensions"):
             # the functions following instantiation will error out, so just
             # check that argument was passed to io
@@ -86,7 +80,7 @@ class TestDataCubeInitializationArguments:
 
 class TestDataCubeNoStratigraphy:
 
-    def test_init_cube_from_path_golf(self, golf_cube):
+    def test_init_cube_from_path_golf(self, golf_cube, golf_path):
         assert golf_cube._data_path == golf_path
         assert golf_cube.dataio.io_type == "file"
         assert golf_cube._planform_set == {}
@@ -108,7 +102,7 @@ class TestDataCubeNoStratigraphy:
             else:
                 DataCube(bad_input)
 
-    def test_stratigraphy_from_eta(self):
+    def test_stratigraphy_from_eta(self, golf_path):
         # Two independent cubes: stratigraphy_from on one must not affect the other.
         golf0 = DataCube(golf_path)
         golf1 = DataCube(golf_path)
@@ -116,7 +110,7 @@ class TestDataCubeNoStratigraphy:
         assert golf0._knows_stratigraphy is True
         assert golf1._knows_stratigraphy is False
 
-    def test_init_cube_stratigraphy_argument(self):
+    def test_init_cube_stratigraphy_argument(self, golf_path):
         golf = DataCube(golf_path, stratigraphy_from="eta")
         assert golf._knows_stratigraphy is True
 
@@ -199,7 +193,7 @@ class TestDataCubeNoStratigraphy:
         with pytest.raises(AttributeError, match=r"The `varset`"):
             golf_cube.varset
 
-    def test_fixeddatacube_init_data_path(self, golf_cube):
+    def test_fixeddatacube_init_data_path(self, golf_cube, golf_path):
         assert golf_cube.data_path == golf_path
 
     def test_fixeddatacube_init_dataio(self, golf_cube):
@@ -320,7 +314,7 @@ class TestDataCubeNoStratigraphy:
         assert len(val) == 4 and isinstance(val, list)
         assert isinstance(val[0], float)
 
-    def test_access_groups_manually(self):
+    def test_access_groups_manually(self, golf_path):
         # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
         golf = DataCube(golf_path, auxdata="auxdata")
         assert np.all(golf.dataio.dataset["auxdata"]["H_SL"] == golf.aux["H_SL"])
@@ -392,13 +386,13 @@ class TestStratigraphyCube:
         with pytest.raises(AttributeError, match=r"The `varset`"):
             golf_cube.varset
 
-    def test_auxiliary_data(self):
+    def test_auxiliary_data(self, golf_path):
         # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
         data = DataCube(golf_path, auxdata="auxdata")
         strat = StratigraphyCube.from_DataCube(data, dz=0.1)
         assert strat.aux is data.aux
 
-    def test_access_groups_manually(self):
+    def test_access_groups_manually(self, golf_path):
         # Needs auxdata="auxdata" on construction; cannot use the shared fixture.
         data = DataCube(golf_path, auxdata="auxdata")
         strat = StratigraphyCube.from_DataCube(data, dz=0.1)

@@ -5,7 +5,6 @@ import pytest
 import xarray as xr
 
 from sandplover.cube import StratigraphyCube
-from sandplover.sample_data.sample_data import golf_sandsuet
 from sandplover.strat import _adjust_elevation_by_subsidence
 from sandplover.strat import _compute_elevation_to_preservation
 from sandplover.strat import _compute_preservation_to_cube
@@ -23,27 +22,9 @@ from sandplover.strat import compute_thickness_surfaces
 
 
 @pytest.fixture(scope="module")
-def golf_cube():
-    """DataCube from the golf dataset."""
-    return golf_sandsuet()
-
-
-@pytest.fixture(scope="module")
-def golf_eta(golf_cube):
-    """eta variable from the golf dataset."""
-    return golf_cube["eta"]
-
-
-@pytest.fixture(scope="module")
-def golf_time(golf_cube):
-    """time variable from the golf dataset."""
-    return golf_cube["time"]
-
-
-@pytest.fixture(scope="module")
-def golf_strat(golf_cube):
+def golf_strat(golf_readonly):
     """StratigraphyCube built from the golf dataset."""
-    return StratigraphyCube.from_DataCube(golf_cube, dz=0.1)
+    return StratigraphyCube.from_DataCube(golf_readonly, dz=0.1)
 
 
 # ---------------------------------------------------------------------------

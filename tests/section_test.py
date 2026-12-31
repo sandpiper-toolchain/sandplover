@@ -7,7 +7,6 @@ from sandplover.cube import DataCube
 from sandplover.cube import StratigraphyCube
 from sandplover.mask import ElevationMask
 from sandplover.plan import Planform
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.sample_data.sample_data import golf_sandsuet
 from sandplover.section import CircularSection
 from sandplover.section import DipSection
@@ -16,22 +15,13 @@ from sandplover.section import RadialSection
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
 
-golf_path = _get_golf_path()
-
-
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def golf_cube():
-    """Fresh DataCube from the golf_sandsuet dataset."""
-    return golf_sandsuet()
-
-
 @pytest.fixture(scope="class")
-def nostrat_cube():
+def nostrat_cube(golf_path):
     """Class-scoped DataCube (no strat) with 'test' strike section registered."""
     cube = DataCube(golf_path)
     cube.register_section("test", StrikeSection(distance_idx=5))
@@ -657,7 +647,6 @@ class TestCubesWithManySections:
         t1, t2 = self.golfcube.sections["test1"], self.golfcube.sections["test2"]
         assert not (t1 is t2)
 
-    @pytest.mark.skip_windows_tcl
     def test_show_trace_sections_multiple(self):
         self.golfcube.register_section("show_test1", StrikeSection(distance_idx=5))
         self.golfcube.register_section("show_test2", StrikeSection(distance_idx=50))
@@ -666,7 +655,6 @@ class TestCubesWithManySections:
         self.golfcube.sections["show_test1"].show_trace("g--", ax=ax[0])
         plt.close()
 
-    @pytest.mark.skip_windows_tcl
     def test_show_trace_autoscale_true(self):
         """show_trace(autoscale=True) allows the axis limits to update."""
         self.golfcube.register_section("show_autoscale", StrikeSection(distance_idx=5))
@@ -734,7 +722,7 @@ class TestSectionCommon:
     @pytest.mark.parametrize(
         "cube_fixture", ["nostrat_cube", "withstrat_cube", "strat_cube_pair"]
     )
-    def test_getitem_broken_cube_all_cubes(self, request, cube_fixture):
+    def test_getitem_broken_cube_all_cubes(self, request, cube_fixture, golf_path):
         cube = request.getfixturevalue(cube_fixture)
         if isinstance(cube, tuple):
             cube = cube[1]
@@ -792,7 +780,6 @@ class TestSectionFromDataCubeNoStratigraphy:
         assert isinstance(_v, list)
 
 
-@pytest.mark.skip_windows_tcl
 class TestSectionFromDataCubeNoStratigraphyPlotting:
     """same as above class, but all "show" related tests"""
 
@@ -939,7 +926,6 @@ class TestSectionFromDataCubeWithStratigraphy:
             _ = nostrat_cube.sections["test"].strat_attr
 
 
-@pytest.mark.skip_windows_tcl
 class TestSectionFromDataCubeWithStratigraphyPlotting:
     """same as above class, but all "show" related tests"""
 
@@ -1033,7 +1019,6 @@ class TestSectionFromStratigraphyCube:
         assert isinstance(sc8cube.sections["test"].variables, list)
 
 
-@pytest.mark.skip_windows_tcl
 class TestSectionFromStratigraphyCube_SHOW:
     """same as above class, but all "show" related tests"""
 
@@ -1293,14 +1278,12 @@ class TestSectionsIntoMasks:
         assert _got.ndim == 1
         assert np.all(np.logical_or(_got == 1, _got == 0))
 
-    @pytest.mark.skip_windows_tcl
     def test_show(self, golf_elevation_mask):
         mss = StrikeSection(golf_elevation_mask, distance=500)
         fig, ax = plt.subplots()
         mss.show("mask", ax=ax)
         plt.close()
 
-    @pytest.mark.skip_windows_tcl
     def test_show_trace(self, golf_elevation_mask):
         mss = StrikeSection(golf_elevation_mask, distance=500)
         fig, ax = plt.subplots()
@@ -1323,14 +1306,12 @@ class TestSectionsIntoPlans:
         assert _got.ndim == 1
         assert np.all(np.isfinite(_got))
 
-    @pytest.mark.skip_windows_tcl
     def test_show(self, golf_planform):
         mss = StrikeSection(golf_planform, distance=500)
         fig, ax = plt.subplots()
         mss.show("eta", ax=ax)
         plt.close()
 
-    @pytest.mark.skip_windows_tcl
     def test_show_trace(self, golf_planform):
         mss = StrikeSection(golf_planform, distance=500)
         fig, ax = plt.subplots()
@@ -1372,14 +1353,12 @@ class TestSectionsIntoArrays:
         # coordinates should come from the DataArray, not plain arange fallback
         assert float(mss._underlying_dim1_coords[1]) == pytest.approx(1.0)
 
-    @pytest.mark.skip_windows_tcl
     def test_show(self):
         mss = StrikeSection(self.arr, distance=500)
         fig, ax = plt.subplots()
         mss.show("mask", ax=ax)
         plt.close()
 
-    @pytest.mark.skip_windows_tcl
     def test_show_trace(self):
         mss = StrikeSection(self.arr, distance=500)
         fig, ax = plt.subplots()

@@ -18,11 +18,8 @@ from sandplover.plot import show_histograms
 from sandplover.plot import show_one_dimensional_trajectory_to_strata
 from sandplover.plot import style_axes_km
 from sandplover.plot import vintage_colormap
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
-
-golf_path = _get_golf_path()
 
 
 # ---------------------------------------------------------------------------
@@ -31,13 +28,7 @@ golf_path = _get_golf_path()
 
 
 @pytest.fixture(scope="module")
-def golf_cube():
-    """Fresh DataCube from the golf dataset (no stratigraphy)."""
-    return DataCube(golf_path)
-
-
-@pytest.fixture(scope="module")
-def nostrat_section_variable():
+def nostrat_section_variable(golf_path):
     """DataCube (no stratigraphy), section registered, velocity variable extracted."""
     cube = DataCube(golf_path)
     cube.register_section("test", StrikeSection(distance_idx=5))
@@ -45,7 +36,7 @@ def nostrat_section_variable():
 
 
 @pytest.fixture(scope="module")
-def strat_section_variable():
+def strat_section_variable(golf_path):
     """DataCube with stratigraphy, section registered, velocity variable extracted."""
     cube = DataCube(golf_path)
     cube.stratigraphy_from("eta", dz=0.1)
@@ -54,7 +45,7 @@ def strat_section_variable():
 
 
 @pytest.fixture(scope="module")
-def stratcube_section_variable():
+def stratcube_section_variable(golf_path):
     """StratigraphyCube (from DataCube), section registered, velocity extracted."""
     data = DataCube(golf_path)
     data.stratigraphy_from("eta", dz=0.1)
@@ -68,7 +59,6 @@ def stratcube_section_variable():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip_windows_tcl
 class TestAppendColorbar:
     def test_append_colorbar_working(self):
         """Test that the routine works.
@@ -101,7 +91,6 @@ class TestAppendColorbar:
         assert cb.formatter is _formatter
 
 
-@pytest.mark.skip_windows_tcl
 class TestStyleAxesKm:
     def test_style_axes_km_ax(self):
         fig, ax = plt.subplots(1, 6)
@@ -135,7 +124,6 @@ class TestStyleAxesKm:
         plt.close()
 
 
-@pytest.mark.skip_windows_tcl
 class TestFillSteps:
     """Test the `_fill_steps` function."""
 
@@ -196,7 +184,6 @@ class TestFillSteps:
         assert np.all(pc.get_facecolors()[0] == _exp)
 
 
-@pytest.mark.skip_windows_tcl
 class TestSODTTST:
     """Test the `show_one_dimensional_trajectory_to_strata` function."""
 
@@ -499,7 +486,6 @@ class TestScaleLightness:
             assert darker_red[0] == pytest.approx(scale)
 
 
-@pytest.mark.skip_windows_tcl
 class TestShowHistograms:
     locs = [0.25, 1, 0.5, 4, 2]
     scales = [0.1, 0.25, 0.4, 0.5, 0.1]
@@ -561,7 +547,6 @@ class TestShowHistograms:
             show_histograms(*sets, sets=[0, 1], ax=ax)
 
 
-@pytest.mark.skip_windows_tcl
 class TestAerialView:
     """These are just "does it work" tests."""
 
@@ -595,7 +580,6 @@ class TestAerialView:
         plt.close()
 
 
-@pytest.mark.skip_windows_tcl
 class TestOverlaySparseArray:
     """These are just "does it work" tests."""
 

@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from sandplover.mobility import calculate_channel_abandonment
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.utils import NoStratigraphyError
 from sandplover.utils import curve_fit
 from sandplover.utils import format_number
@@ -180,8 +179,8 @@ def test_time_from_log_new(tmp_path):
     assert elapsed_time > 0
 
 
-def test_time_from_log_sampledataset(tmp_path):
-    golfpath = pathlib.PurePath(_get_golf_path())
+def test_time_from_log_sampledataset(tmp_path, golf_path):
+    golfpath = pathlib.PurePath(golf_path)
     # find the log file there
     found = glob.glob(os.path.join(golfpath.parent, "*.log"))
     assert len(found) == 1

@@ -1,6 +1,5 @@
 """Tests for the mask.py script."""
 
-import sys
 import unittest.mock as mock
 
 import matplotlib.pyplot as plt
@@ -8,7 +7,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from sandplover.cube import DataCube
 from sandplover.mask import BaseMask
 from sandplover.mask import CenterlineMask
 from sandplover.mask import ChannelMask
@@ -22,26 +20,10 @@ from sandplover.mask import ShorelineMask
 from sandplover.mask import WetMask
 from sandplover.plan import MorphologicalPlanform
 from sandplover.plan import OpeningAnglePlanform
-from sandplover.sample_data.sample_data import _get_golf_path
-
-golf_path = _get_golf_path()
-
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(scope="module")
-def golf_cube():
-    """Read-only DataCube from the golf dataset."""
-    return DataCube(golf_path)
-
-
-@pytest.fixture(scope="module")
-def golf_eta_last(golf_cube):
-    """The final-timestep elevation slice."""
-    return golf_cube["eta"][-1, :, :]
 
 
 @pytest.fixture(scope="module")
@@ -68,6 +50,210 @@ def mpm_0(golf_eta_last):
 @pytest.fixture
 def elevation_mask(golf_eta_last):
     return ElevationMask(golf_eta_last, elevation_threshold=0)
+
+
+# ---------------------------------------------------------------------------
+# Parametrised array-construction tests
+# ---------------------------------------------------------------------------
+#
+# Every concrete mask can be built directly from an array. The constructor
+# signature and the mask-type-specific assertions differ per class, but the
+# core behaviour -- a boolean ``_mask`` with the right ``mask_type`` and
+# ``_input_flag`` -- is identical. Rather than one near-duplicate method per
+# class, a single parametrised test covers them all. Each entry supplies a
+# builder (how to construct the mask) and an ``extra`` assertion helper
+# (class-specific checks); ``lambda m: None`` means "no extra assertions".
+
+
+def _build_shoreline(golf_eta_last, golf_cube):
+    return ShorelineMask(golf_eta_last, elevation_threshold=0)
+
+
+def _extra_shoreline(mask):
+    assert mask.contour_threshold > 0
+    assert isinstance(mask._mask, xr.core.dataarray.DataArray)
+
+
+def _build_elevation(golf_eta_last, golf_cube):
+    return ElevationMask(golf_eta_last, elevation_threshold=0)
+
+
+def _extra_elevation(mask):
+    assert mask.elevation_threshold == 0
+    assert mask.threshold == 0
+    assert mask.elevation_threshold is mask.threshold
+
+
+def _build_flow(golf_eta_last, golf_cube):
+    return FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+
+
+def _extra_flow(mask):
+    assert mask.flow_threshold == 0.3
+    assert mask.threshold == 0.3
+    assert mask.flow_threshold is mask.threshold
+
+
+def _build_land(golf_eta_last, golf_cube):
+    return LandMask(golf_eta_last, elevation_threshold=0)
+
+
+def _extra_land(mask):
+    assert mask.contour_threshold > 0
+
+
+def _build_wet(golf_eta_last, golf_cube):
+    return WetMask(golf_eta_last, elevation_threshold=0)
+
+
+def _build_channel(golf_eta_last, golf_cube):
+    return ChannelMask(
+        golf_eta_last,
+        golf_cube["velocity"][-1, :, :],
+        elevation_threshold=0,
+        flow_threshold=0.5,
+    )
+
+
+def _build_edge(golf_eta_last, golf_cube):
+    return EdgeMask(golf_eta_last, elevation_threshold=0)
+
+
+def _build_centerline(golf_eta_last, golf_cube):
+    return CenterlineMask(
+        golf_eta_last,
+        golf_cube["velocity"][-1, :, :],
+        elevation_threshold=0,
+        flow_threshold=0.5,
+    )
+
+
+_ARRAY_DEFAULTS = [
+    pytest.param(
+        ShorelineMask, "shoreline", _build_shoreline, _extra_shoreline, id="shoreline"
+    ),
+    pytest.param(
+        ElevationMask, "elevation", _build_elevation, _extra_elevation, id="elevation"
+    ),
+    pytest.param(FlowMask, "flow", _build_flow, _extra_flow, id="flow"),
+    pytest.param(LandMask, "land", _build_land, _extra_land, id="land"),
+    pytest.param(WetMask, "wet", _build_wet, lambda m: None, id="wet"),
+    pytest.param(ChannelMask, "channel", _build_channel, lambda m: None, id="channel"),
+    pytest.param(EdgeMask, "edge", _build_edge, lambda m: None, id="edge"),
+    pytest.param(
+        CenterlineMask, "centerline", _build_centerline, lambda m: None, id="centerline"
+    ),
+]
+
+
+@pytest.mark.parametrize("mask_cls,mask_type,build,extra", _ARRAY_DEFAULTS)
+def test_default_vals_array(
+    golf_eta_last, golf_cube, mask_cls, mask_type, build, extra
+):
+    """Array construction builds a boolean mask of the expected type."""
+    mask = build(golf_eta_last, golf_cube)
+    assert mask._input_flag == "array"
+    assert mask.mask_type == mask_type
+    assert mask._mask.dtype == bool
+    extra(mask)
+
+
+# ---------------------------------------------------------------------------
+# Parametrised ``contour_threshold`` tests (shared opening-angle planform)
+# ---------------------------------------------------------------------------
+#
+# A non-default ``contour_threshold`` must change the mask. The contour
+# threshold does not affect the :class:`OpeningAnglePlanform` (only the
+# ``elevation_threshold`` does), so every mask below is built from the single
+# module-scoped ``oap_0`` planform rather than recomputing the opening angle
+# from elevation data. Building from the planform is equivalent to the
+# array-constructor pathway exercised elsewhere (see ``test_static_from_OAP``
+# and ``test_static_from_OAP_and_FlowMask``). Each builder takes the shared
+# planform and a ``contour_threshold``; each assertion compares the default
+# (75) and threshold (45) masks.
+
+
+def _angle_shoreline(oap, golf_eta_last, golf_cube, ct):
+    return ShorelineMask.from_Planform(oap, contour_threshold=ct)
+
+
+def _assert_shoreline(default, threshold):
+    assert threshold.contour_threshold == 45
+    assert not np.all(default == threshold)
+
+
+def _angle_land(oap, golf_eta_last, golf_cube, ct):
+    return LandMask.from_Planform(oap, contour_threshold=ct)
+
+
+def _assert_land(default, threshold):
+    assert threshold.contour_threshold == 45
+    assert not np.all(default == threshold)
+
+
+def _angle_wet(oap, golf_eta_last, golf_cube, ct):
+    landmask = LandMask.from_Planform(oap, contour_threshold=ct)
+    emask = ElevationMask(golf_eta_last, elevation_threshold=0)
+    return WetMask.from_mask(landmask, emask)
+
+
+def _assert_wet(default, threshold):
+    assert not np.all(default == threshold)
+    assert np.sum(threshold.integer_mask) < np.sum(default.integer_mask)
+
+
+def _angle_channel(oap, golf_eta_last, golf_cube, ct):
+    flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.5)
+    return ChannelMask.from_Planform_and_FlowMask(oap, flowmask, contour_threshold=ct)
+
+
+def _assert_channel(default, threshold):
+    assert not np.all(default == threshold)
+    assert np.sum(threshold.integer_mask) < np.sum(default.integer_mask)
+
+
+def _angle_edge(oap, golf_eta_last, golf_cube, ct):
+    return EdgeMask.from_Planform(oap, contour_threshold=ct)
+
+
+def _assert_edge(default, threshold):
+    assert not np.all(default == threshold)
+    assert np.sum(threshold.integer_mask) != np.sum(default.integer_mask)
+
+
+def _angle_centerline(oap, golf_eta_last, golf_cube, ct):
+    flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.5)
+    return CenterlineMask.from_Planform_and_FlowMask(
+        oap, flowmask, contour_threshold=ct
+    )
+
+
+def _assert_centerline(default, threshold):
+    assert not np.all(default == threshold)
+    assert np.sum(threshold.integer_mask) < np.sum(default.integer_mask)
+
+
+_ANGLE_THRESHOLD = [
+    pytest.param(_angle_shoreline, _assert_shoreline, id="shoreline"),
+    pytest.param(_angle_land, _assert_land, id="land"),
+    pytest.param(_angle_wet, _assert_wet, id="wet"),
+    pytest.param(_angle_channel, _assert_channel, id="channel"),
+    pytest.param(_angle_edge, _assert_edge, id="edge"),
+    pytest.param(_angle_centerline, _assert_centerline, id="centerline"),
+]
+
+
+@pytest.mark.parametrize("build,asserts", _ANGLE_THRESHOLD)
+def test_angle_threshold(golf_eta_last, golf_cube, oap_0, build, asserts):
+    """A non-default ``contour_threshold`` changes the mask.
+
+    ``default`` and ``threshold`` both derive from the same module-scoped
+    ``oap_0`` planform, so the opening-angle computation runs once for the
+    whole family instead of once per mask.
+    """
+    default = build(oap_0, golf_eta_last, golf_cube, 75)
+    threshold = build(oap_0, golf_eta_last, golf_cube, 45)
+    asserts(default, threshold)
 
 
 # concrete mask classes paired with their ``mask_type`` string. ``from_array`` is
@@ -234,7 +420,6 @@ class TestBaseMask:
         with pytest.raises(ValueError):
             basemask.trim_mask("arg1", "arg2", value=1, length=1)
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
     def test_show(self):
         """
         Here, we just test whether it works, and whether it takes a
@@ -259,7 +444,6 @@ class TestBaseMask:
         basemask.show(ax=ax)
         plt.close()
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
     def test_show_error_nomask(self):
         """
         Here, we just test whether it works, and whether it takes a
@@ -312,17 +496,6 @@ class TestBaseMask:
 class TestShorelineMask:
     """Tests associated with the ShorelineMask class."""
 
-    def test_default_vals_array(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        shoremask = ShorelineMask(golf_eta_last, elevation_threshold=0)
-        # make assertions
-        assert shoremask._input_flag == "array"
-        assert shoremask.mask_type == "shoreline"
-        assert shoremask.contour_threshold > 0
-        assert shoremask._mask.dtype == bool
-        assert isinstance(shoremask._mask, xr.core.dataarray.DataArray)
-
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Have not implemented pathway."
     )
@@ -362,17 +535,6 @@ class TestShorelineMask:
         assert shoremask.contour_threshold > 0
         assert shoremask._mask.dtype == bool
 
-    def test_angle_threshold(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        shoremask_default = ShorelineMask(golf_eta_last, elevation_threshold=0)
-        shoremask = ShorelineMask(
-            golf_eta_last, elevation_threshold=0, contour_threshold=45
-        )
-        # make assertions
-        assert shoremask.contour_threshold == 45
-        assert not np.all(shoremask_default == shoremask)
-
     def test_submergedLand(self, golf_cube):
         """Check what happens when there is no (non-initial) land above water."""
         # define the mask
@@ -407,11 +569,13 @@ class TestShorelineMask:
 
         assert np.all(shoremask._mask == mfMPM._mask)
 
-    def test_static_from_mask_ElevationMask(self, golf_eta_last, elevation_mask):
-        shoremask = ShorelineMask(golf_eta_last, elevation_threshold=0)
+    def test_static_from_mask_ElevationMask(self, elevation_mask, oap_0, oap_05):
+        # build the two comparison shorelines from the shared OAP rather than
+        # recomputing the opening angle from elevation data
+        shoremask = ShorelineMask.from_Planform(oap_0)
         mfem = ShorelineMask.from_mask(elevation_mask)
 
-        shoremask_05 = ShorelineMask(golf_eta_last, elevation_threshold=0.5)
+        shoremask_05 = ShorelineMask.from_Planform(oap_05)
 
         assert np.all(shoremask._mask == mfem._mask)
         assert np.sum(shoremask_05.integer_mask) < np.sum(shoremask.integer_mask)
@@ -433,18 +597,6 @@ class TestShorelineMask:
 
 class TestElevationMask:
     """Tests associated with the LandMask class."""
-
-    def test_default_vals_array(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        elevationmask = ElevationMask(golf_eta_last, elevation_threshold=0)
-        # make assertions
-        assert elevationmask._input_flag == "array"
-        assert elevationmask.mask_type == "elevation"
-        assert elevationmask.elevation_threshold == 0
-        assert elevationmask.threshold == 0
-        assert elevationmask.elevation_threshold is elevationmask.threshold
-        assert elevationmask._mask.dtype == bool
 
     def test_all_below_threshold(self, golf_eta_last):
         elevationmask = ElevationMask(golf_eta_last, elevation_threshold=10)
@@ -533,18 +685,8 @@ class TestElevationMask:
 class TestFlowMask:
     """Tests associated with the LandMask class."""
 
-    def test_default_vals_array(self, golf_cube, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
-        # make assertions
-        assert flowmask._input_flag == "array"
-        assert flowmask.mask_type == "flow"
-        assert flowmask.flow_threshold == 0.3
-        assert flowmask.threshold == 0.3
-        assert flowmask.flow_threshold is flowmask.threshold
-        assert flowmask._mask.dtype == bool
-
+    def test_default_any_array(self, golf_eta_last):
+        """FlowMask accepts any array as its flow field."""
         # note that, the mask will take any array though...
         # define the mask
         flowmask_any = FlowMask(golf_eta_last, flow_threshold=0)
@@ -664,16 +806,6 @@ class TestFlowMask:
 class TestLandMask:
     """Tests associated with the LandMask class."""
 
-    def test_default_vals_array(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        landmask = LandMask(golf_eta_last, elevation_threshold=0)
-        # make assertions
-        assert landmask._input_flag == "array"
-        assert landmask.mask_type == "land"
-        assert landmask.contour_threshold > 0
-        assert landmask._mask.dtype == bool
-
     def test_default_vals_array_needs_elevation_threshold(self, golf_eta_last):
         """Test that instantiation works for an array."""
         # define the mask
@@ -719,18 +851,6 @@ class TestLandMask:
         assert landmask.contour_threshold > 0
         assert landmask._mask.dtype == bool
 
-    def test_angle_threshold(self, golf_eta_last):
-        """
-        Test that the angle threshold argument is used by the LandMask
-        when instantiated.
-        """
-        # define the mask
-        landmask_default = LandMask(golf_eta_last, elevation_threshold=0)
-        landmask = LandMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
-        # make assertions
-        assert landmask.contour_threshold == 45
-        assert not np.all(landmask_default == landmask)
-
     @pytest.mark.xfail(
         strict=True,
         reason=(
@@ -760,20 +880,21 @@ class TestLandMask:
         assert np.all(landmask._mask == mfOAP._mask)
         assert np.all(landmask_05._mask == mfOAP_05._mask)
 
-    def test_static_from_mask_ElevationMask(self, golf_eta_last, elevation_mask):
-        landmask = LandMask(golf_eta_last, elevation_threshold=0)
+    def test_static_from_mask_ElevationMask(self, elevation_mask, oap_0, oap_05):
+        # build the comparison landmasks from the shared OAP
+        landmask = LandMask.from_Planform(oap_0)
         mfem = LandMask.from_mask(elevation_mask)
 
-        landmask_05 = LandMask(golf_eta_last, elevation_threshold=0.5)
+        landmask_05 = LandMask.from_Planform(oap_05)
 
         assert np.all(landmask._mask == mfem._mask)
         assert np.sum(landmask_05.integer_mask) < np.sum(landmask.integer_mask)
 
-    def test_static_from_masks_ElevationMask(self, golf_eta_last, elevation_mask):
-        landmask = LandMask(golf_eta_last, elevation_threshold=0)
+    def test_static_from_masks_ElevationMask(self, elevation_mask, oap_0, oap_05):
+        landmask = LandMask.from_Planform(oap_0)
         mfem = LandMask.from_masks(elevation_mask)
 
-        landmask_05 = LandMask(golf_eta_last, elevation_threshold=0.5)
+        landmask_05 = LandMask.from_Planform(oap_05)
 
         assert np.all(landmask._mask == mfem._mask)
         assert np.sum(landmask_05.integer_mask) < np.sum(landmask.integer_mask)
@@ -820,15 +941,6 @@ class TestLandMask:
 class TestWetMask:
     """Tests associated with the WetMask class."""
 
-    def test_default_vals_array(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        wetmask = WetMask(golf_eta_last, elevation_threshold=0)
-        # make assertions
-        assert wetmask._input_flag == "array"
-        assert wetmask.mask_type == "wet"
-        assert wetmask._mask.dtype == bool
-
     def test_default_vals_array_needs_elevation_threshold(self, golf_eta_last):
         """Test that instantiation works for an array."""
         # define the mask
@@ -871,18 +983,6 @@ class TestWetMask:
         assert wetmask.mask_type == "wet"
         assert wetmask._mask.dtype == bool
 
-    def test_angle_threshold(self, golf_eta_last):
-        """
-        Test that the angle threshold argument is passed along to the LandMask
-        when instantiated.
-        """
-        # define the mask
-        wetmask_default = WetMask(golf_eta_last, elevation_threshold=0)
-        wetmask = WetMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
-        # make assertions
-        assert not np.all(wetmask_default == wetmask)
-        assert np.sum(wetmask.integer_mask) < np.sum(wetmask_default.integer_mask)
-
     @pytest.mark.xfail(
         strict=True,
         reason=(
@@ -920,22 +1020,23 @@ class TestWetMask:
         # assertions about it existing
         assert isinstance(mfMP, WetMask) is True
 
-    def test_static_from_mask_ElevationMask(self, golf_eta_last, elevation_mask):
-        wetmask = WetMask(golf_eta_last, elevation_threshold=0)
+    def test_static_from_mask_ElevationMask(self, elevation_mask, oap_0, oap_05):
+        # build the comparison wetmasks from the shared OAP
+        wetmask = WetMask.from_Planform(oap_0)
         mfem = WetMask.from_mask(elevation_mask)
 
-        wetmask_05 = WetMask(golf_eta_last, elevation_threshold=0.5)
+        wetmask_05 = WetMask.from_Planform(oap_05)
 
         assert np.all(wetmask._mask == mfem._mask)
         assert np.sum(wetmask_05.integer_mask) < np.sum(wetmask.integer_mask)
 
     def test_static_from_masks_ElevationMask_LandMask(
-        self, golf_eta_last, elevation_mask
+        self, golf_eta_last, elevation_mask, oap_0
     ):
-        landmask = LandMask(golf_eta_last, elevation_threshold=0)
+        landmask = LandMask.from_Planform(oap_0)
         mfem = WetMask.from_masks(elevation_mask, landmask)
 
-        wetmask_0 = WetMask(golf_eta_last, elevation_threshold=0)
+        wetmask_0 = WetMask.from_Planform(oap_0)
 
         assert np.all(wetmask_0._mask == mfem._mask)
         assert np.sum(wetmask_0.integer_mask) == np.sum(mfem.integer_mask)
@@ -943,20 +1044,6 @@ class TestWetMask:
 
 class TestChannelMask:
     """Tests associated with the ChannelMask class."""
-
-    def test_default_vals_array(self, golf_eta_last, golf_cube):
-        """Test that instantiation works for an array."""
-        # define the mask
-        channelmask = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-        )
-        # make assertions
-        assert channelmask._input_flag == "array"
-        assert channelmask.mask_type == "channel"
-        assert channelmask._mask.dtype == bool
 
     def test_default_vals_array_needs_elevation_threshold(
         self, golf_eta_last, golf_cube
@@ -1015,31 +1102,6 @@ class TestChannelMask:
         assert channelmask._input_flag == "mask"
         assert channelmask.mask_type == "channel"
         assert channelmask._mask.dtype == bool
-
-    def test_angle_threshold(self, golf_eta_last, golf_cube):
-        """
-        Test that the angle threshold argument is passed along to the
-        when instantiated.
-        """
-        # define the mask
-        channelmask_default = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-        )
-        channelmask = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-            contour_threshold=45,
-        )
-        # make assertions
-        assert not np.all(channelmask_default == channelmask)
-        assert np.sum(channelmask.integer_mask) < np.sum(
-            channelmask_default.integer_mask
-        )
 
     @pytest.mark.xfail(
         strict=True,
@@ -1100,30 +1162,22 @@ class TestChannelMask:
         assert np.sum(mfOAP_06.integer_mask) < np.sum(mfOAP_03.integer_mask)
 
     def test_static_from_mask_ElevationMask_FlowMask(
-        self, golf_eta_last, golf_cube, elevation_mask
+        self, golf_cube, elevation_mask, oap_0
     ):
-        channelmask_comp = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
-        )
         flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+        # build the comparison channelmask from the shared OAP + flowmask
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
         mfem = ChannelMask.from_mask(elevation_mask, flowmask)
         mfem2 = ChannelMask.from_mask(flowmask, elevation_mask)
 
         assert np.all(channelmask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
-        channelmask_comp = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
-        )
+    def test_static_from_mask_LandMask_FlowMask(self, golf_cube, oap_0):
         flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         landmask = LandMask.from_Planform(oap_0)
+        # build the comparison channelmask from the shared OAP + flowmask
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
 
         mfem = ChannelMask.from_mask(landmask, flowmask)
         mfem2 = ChannelMask.from_mask(flowmask, landmask)
@@ -1132,15 +1186,11 @@ class TestChannelMask:
         assert np.all(mfem._mask == mfem2._mask)
         assert isinstance(channelmask_comp._mask, xr.core.dataarray.DataArray)
 
-    def test_static_from_masks_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
-        channelmask_comp = ChannelMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
-        )
+    def test_static_from_masks_LandMask_FlowMask(self, golf_cube, oap_0):
         flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         landmask = LandMask.from_Planform(oap_0)
+        # build the comparison channelmask from the shared OAP + flowmask
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
 
         mfem = ChannelMask.from_masks(landmask, flowmask)
         mfem2 = ChannelMask.from_masks(flowmask, landmask)
@@ -1161,15 +1211,6 @@ class TestChannelMask:
 
 class TestEdgeMask:
     """Tests associated with the EdgeMask class."""
-
-    def test_default_vals_array(self, golf_eta_last):
-        """Test that instantiation works for an array."""
-        # define the mask
-        edgemask = EdgeMask(golf_eta_last, elevation_threshold=0)
-        # make assertions
-        assert edgemask._input_flag == "array"
-        assert edgemask.mask_type == "edge"
-        assert edgemask._mask.dtype == bool
 
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Have not implemented pathway."
@@ -1207,18 +1248,6 @@ class TestEdgeMask:
         assert edgemask.mask_type == "edge"
         assert edgemask._mask.dtype == bool
 
-    def test_angle_threshold(self, golf_eta_last):
-        """
-        Test that the angle threshold argument is passed along to the
-        when instantiated.
-        """
-        # define the mask
-        edgemask_default = EdgeMask(golf_eta_last, elevation_threshold=0)
-        edgemask = EdgeMask(golf_eta_last, elevation_threshold=0, contour_threshold=45)
-        # make assertions
-        assert not np.all(edgemask_default == edgemask)
-        assert np.sum(edgemask.integer_mask) != np.sum(edgemask_default.integer_mask)
-
     @pytest.mark.xfail(
         strict=True,
         reason=(
@@ -1252,20 +1281,20 @@ class TestEdgeMask:
         assert np.all(edgemask_05._mask == mfOAP_05._mask)
         assert not np.all(mfOAP_0._mask == mfOAP_05._mask)
 
-    def test_static_from_OAP_and_WetMask(self, golf_eta_last, oap_0):
+    def test_static_from_OAP_and_WetMask(self, oap_0):
         """
         Test combinations to ensure that arguments passed to array instant
         match the arguments passed to the independ FlowMask and OAP
         objects.
         """
-        edgemask_0 = EdgeMask(golf_eta_last, elevation_threshold=0)
-        wetmask_0 = WetMask(golf_eta_last, elevation_threshold=0)
+        edgemask_0 = EdgeMask.from_Planform(oap_0)
+        wetmask_0 = WetMask.from_Planform(oap_0)
         mfOAP_0 = EdgeMask.from_Planform_and_WetMask(oap_0, wetmask_0)
 
         assert np.all(edgemask_0._mask == mfOAP_0._mask)
 
-    def test_static_from_mask_LandMask_WetMask(self, golf_eta_last, oap_0):
-        edgemask_comp = EdgeMask(golf_eta_last, elevation_threshold=0)
+    def test_static_from_mask_LandMask_WetMask(self, oap_0):
+        edgemask_comp = EdgeMask.from_Planform(oap_0)
         landmask = LandMask.from_Planform(oap_0)
         wetmask = WetMask.from_Planform(oap_0)
 
@@ -1278,20 +1307,6 @@ class TestEdgeMask:
 
 class TestCenterlineMask:
     """Tests associated with the CenterlineMask class."""
-
-    def test_default_vals_array(self, golf_eta_last, golf_cube):
-        """Test that instantiation works for an array."""
-        # define the mask
-        centerlinemask = CenterlineMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-        )
-        # make assertions
-        assert centerlinemask._input_flag == "array"
-        assert centerlinemask.mask_type == "centerline"
-        assert centerlinemask._mask.dtype == bool
 
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Have not implemented pathway."
@@ -1328,32 +1343,6 @@ class TestCenterlineMask:
         assert centerlinemask._input_flag == "mask"
         assert centerlinemask.mask_type == "centerline"
         assert centerlinemask._mask.dtype == bool
-
-    def test_angle_threshold(self, golf_eta_last, golf_cube):
-        """
-        Test that the angle threshold argument is passed along to the
-        when instantiated.
-        """
-        # define the mask
-        centerlinemask_default = CenterlineMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-        )
-        centerlinemask = CenterlineMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.5,
-            contour_threshold=45,
-        )
-        # make assertions
-        assert not np.all(centerlinemask_default == centerlinemask)
-        # should be fewer pixels since channels are shorter
-        assert np.sum(centerlinemask.integer_mask) < np.sum(
-            centerlinemask_default.integer_mask
-        )
 
     @pytest.mark.xfail(
         strict=True,
@@ -1432,30 +1421,22 @@ class TestCenterlineMask:
         assert np.all(centerlinemask_comp._mask == mfem._mask)
 
     def test_static_from_mask_ElevationMask_FlowMask(
-        self, golf_eta_last, golf_cube, elevation_mask
+        self, golf_cube, elevation_mask, oap_0
     ):
-        centerlinemask_comp = CenterlineMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
-        )
         flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+        # build the comparison centerlinemask from the shared OAP + flowmask
+        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(oap_0, flowmask)
         mfem = CenterlineMask.from_mask(elevation_mask, flowmask)
         mfem2 = CenterlineMask.from_mask(flowmask, elevation_mask)
 
         assert np.all(centerlinemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(self, golf_eta_last, golf_cube, oap_0):
-        centerlinemask_comp = CenterlineMask(
-            golf_eta_last,
-            golf_cube["velocity"][-1, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
-        )
+    def test_static_from_mask_LandMask_FlowMask(self, golf_cube, oap_0):
         flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         landmask = LandMask.from_Planform(oap_0)
+        # build the comparison centerlinemask from the shared OAP + flowmask
+        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(oap_0, flowmask)
 
         mfem = CenterlineMask.from_mask(landmask, flowmask)
         mfem2 = CenterlineMask.from_mask(flowmask, landmask)
