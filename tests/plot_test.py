@@ -21,7 +21,6 @@ from sandplover.plot import vintage_colormap
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
 
-
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
