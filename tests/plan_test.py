@@ -31,7 +31,6 @@ from sandplover.plan import compute_surface_deposit_age
 from sandplover.plan import compute_surface_deposit_time
 from sandplover.plan import compute_topset_slope
 from sandplover.plan import shaw_opening_angle_method
-from sandplover.sample_data.sample_data import golf_sandsuet
 from sandplover.section import CircularSection
 
 # a simple custom layout
@@ -62,6 +61,19 @@ hcirc.flat[in_idx] = True
 # ---------------------------------------------------------------------------
 # Shared fixtures
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def golfcube(golf_readonly):
+    """Module-scoped, read-only :class:`~sandplover.cube.DataCube`.
+
+    ``TestPlanform`` only reads from the cube (building :class:`Planform`
+    instances and slicing variables), so a single session-loaded dataset is
+    shared here rather than re-opening the golf file inside every test body.
+    Tests that must mutate a cube (e.g. build stratigraphy on it) should request
+    the function-scoped ``golf_cube`` fixture instead.
+    """
+    return golf_readonly
 
 
 @pytest.fixture(scope="module")
@@ -176,16 +188,14 @@ class TestPlanform:
         with pytest.raises(TypeError, match=r"Expected type is *."):
             _ = Planform(badcube, idx=12)
 
-    def test_Planform_idx(self):
-        golfcube = golf_sandsuet()
+    def test_Planform_idx(self, golfcube):
         plnfrm = Planform(golfcube, idx=40)
         assert plnfrm.name == "data"
         assert plnfrm.idx == 40
         assert plnfrm.cube == golfcube
         assert len(plnfrm.variables) > 0
 
-    def test_Planform_z_t_thesame(self):
-        golfcube = golf_sandsuet()
+    def test_Planform_z_t_thesame(self, golfcube):
         plnfrm = Planform(golfcube, t=3e6)
         plnfrm2 = Planform(golfcube, z=3e6)
         assert plnfrm.name == "data"
@@ -194,8 +204,7 @@ class TestPlanform:
         assert plnfrm.cube == golfcube
         assert len(plnfrm.variables) > 0
 
-    def test_Planform_idx_z_t_mutual_exclusive(self):
-        golfcube = golf_sandsuet()
+    def test_Planform_idx_z_t_mutual_exclusive(self, golfcube):
         with pytest.raises(TypeError, match=r"Cannot .* `z` and `idx`."):
             _ = Planform(golfcube, z=5e6, idx=30)
         with pytest.raises(TypeError, match=r"Cannot .* `t` and `idx`."):
@@ -203,10 +212,9 @@ class TestPlanform:
         with pytest.raises(TypeError, match=r"Cannot .* `z` and `t`."):
             _ = Planform(golfcube, t=3e6, z=5e6)
 
-    def test_Planform_slicing(self):
+    def test_Planform_slicing(self, golfcube, golf_cube):
         # make the planforms
-        golfcube = golf_sandsuet()
-        golfcubestrat = golf_sandsuet()
+        golfcubestrat = golf_cube
         golfcubestrat.stratigraphy_from("eta", dz=0.1)
         golfstrat = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
         plnfrm1 = Planform(golfcube, idx=-1)
@@ -216,12 +224,11 @@ class TestPlanform:
         assert np.all(plnfrm2["time"] == golfcubestrat["time"][plnfrm2.idx, :, :])
         assert np.all(plnfrm3["time"] == golfstrat["time"][plnfrm3.idx, :, :])
 
-    def test_Planform_private_show(self):
+    def test_Planform_private_show(self, golfcube):
         """Doesn't actually check the plots,
         just checks that the function runs.
         """
         # make the planforms
-        golfcube = golf_sandsuet()
         plnfrm = Planform(golfcube, idx=-1)
         _field = plnfrm["eta"]
         # with axis
@@ -252,8 +259,7 @@ class TestPlanform:
         plnfrm._show(_field, ax=ax, cmap="cividis")
         plt.close()
 
-    def test_Planform_public_show(self):
-        golfcube = golf_sandsuet()
+    def test_Planform_public_show(self, golfcube):
         plnfrm = Planform(golfcube, idx=-1)
         plnfrm._show = mock.MagicMock()
         # test with ax

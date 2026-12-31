@@ -27,6 +27,18 @@ def golf_strat(golf_readonly):
     return StratigraphyCube.from_DataCube(golf_readonly, dz=0.1)
 
 
+@pytest.fixture(scope="module")
+def golf_background(golf_strat, golf_eta):
+    """Background array: stratigraphy cells lying below the minimum surface ``eta``.
+
+    Pure function of the module-scoped :func:`golf_strat` and session-scoped
+    :func:`golf_eta` fixtures, so it is computed once per module and reused by
+    every sedimentograph and net-to-gross test (previously each rebuilt it
+    inline).
+    """
+    return golf_strat.Z < np.min(golf_eta.data, axis=0)
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -488,29 +500,26 @@ class TestComputeNetToGross:
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_net_to_gross(self, golf_strat, golf_background):
         net_to_gross = compute_net_to_gross(
-            golf_strat["sandfrac"], net_threshold=0.5, background=background
+            golf_strat["sandfrac"], net_threshold=0.5, background=golf_background
         )
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross_thresh0(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_net_to_gross_thresh0(self, golf_strat, golf_background):
         net_to_gross = compute_net_to_gross(
-            golf_strat["sandfrac"], net_threshold=0.01, background=background
+            golf_strat["sandfrac"], net_threshold=0.01, background=golf_background
         )
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross_nothresh_default_is_half(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_net_to_gross_nothresh_default_is_half(self, golf_strat, golf_background):
         net_to_gross_05 = compute_net_to_gross(
-            golf_strat["sandfrac"], net_threshold=0.5, background=background
+            golf_strat["sandfrac"], net_threshold=0.5, background=golf_background
         )
         net_to_gross_def = compute_net_to_gross(
-            golf_strat["sandfrac"], background=background
+            golf_strat["sandfrac"], background=golf_background
         )
         assert np.all(net_to_gross_def) <= 1
         assert np.all(net_to_gross_def) >= 0
@@ -548,9 +557,10 @@ class TestComputeThicknessSurfaces:
 
 
 class TestComputeSedimentograph:
-    def test_two_bins(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
-        s, r, b = compute_sedimentograph(golf_strat["sandfrac"], background=background)
+    def test_two_bins(self, golf_strat, golf_background):
+        s, r, b = compute_sedimentograph(
+            golf_strat["sandfrac"], background=golf_background
+        )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
         assert s.shape[0] == 10  # default is 10 sections
         assert s.shape[1] == 2  # default is 2 bins
@@ -558,22 +568,20 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_with_origin(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_two_bins_with_origin(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            golf_strat["sandfrac"], background=background, origin_idx=[3, 100]
+            golf_strat["sandfrac"], background=golf_background, origin_idx=[3, 100]
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
         assert s.shape[0] == 10  # default is 10 sections
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_more_sects(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_two_bins_more_sects(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
             golf_strat["sandfrac"],
             num_sections=50,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -581,12 +589,11 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_cust_rad(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_two_bins_cust_rad(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
             golf_strat["sandfrac"],
             last_section_radius=2750,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -594,12 +601,11 @@ class TestComputeSedimentograph:
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
         assert r[-1] == 2750
 
-    def test_two_bins_cust_rad_long(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_two_bins_cust_rad_long(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
             golf_strat["sandfrac"],
             last_section_radius=4000,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -608,12 +614,11 @@ class TestComputeSedimentograph:
         assert r[-1] == 4000
         assert np.any(np.isnan(s))  # should be some nan
 
-    def test_five_bins(self, golf_strat, golf_eta):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
+    def test_five_bins(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
             golf_strat["sandfrac"],
             sediment_bins=np.linspace(0, 1, num=6, endpoint=True),
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -622,15 +627,13 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_time_variable(self, golf_strat, golf_eta, golf_cube):
-        background = golf_strat.Z < np.min(golf_eta.data, axis=0)
-
+    def test_time_variable(self, golf_strat, golf_cube, golf_background):
         s, r, b = compute_sedimentograph(
             golf_strat["time"],
             num_sections=50,
             last_section_radius=2750,
             sediment_bins=np.linspace(0, float(golf_cube.t[-1]), num=5),
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))

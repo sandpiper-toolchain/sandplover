@@ -52,6 +52,19 @@ def elevation_mask(golf_eta_last):
     return ElevationMask(golf_eta_last, elevation_threshold=0)
 
 
+@pytest.fixture(scope="module")
+def flowmask_03(golf_readonly):
+    """Module-scoped :class:`FlowMask` (``flow_threshold=0.3``) on the final velocity.
+
+    Built once from the session-loaded dataset and shared by the array-pathway
+    FlowMask tests and the ``from_Planform_and_FlowMask`` ChannelMask/CenterlineMask
+    tests, rather than re-thresholding the velocity field inside every test body.
+    Reading the flowmask never mutates it (``_compute_mask`` only writes to the
+    derived mask), so it is safe to share at module scope.
+    """
+    return FlowMask(golf_readonly["velocity"][-1, :, :], flow_threshold=0.3)
+
+
 # ---------------------------------------------------------------------------
 # Shared assertion helpers
 # ---------------------------------------------------------------------------
@@ -551,8 +564,8 @@ class TestElevationMask:
 class TestFlowMask:
     """Tests associated with the LandMask class."""
 
-    def test_default_vals_array(self, golf_eta_last, golf_cube):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+    def test_default_vals_array(self, golf_eta_last, flowmask_03):
+        flowmask = flowmask_03
         assert_built_from_array(flowmask, "flow")
         assert flowmask.flow_threshold == 0.3
         assert flowmask.threshold == 0.3
@@ -618,7 +631,7 @@ class TestFlowMask:
 
         assert not np.all(velmask.mask == dismask.mask)
 
-    def test_default_vals_cubewithmeta(self, golf_cube):
+    def test_default_vals_cubewithmeta(self, golf_cube, flowmask_03):
         """Test that instantiation works
         For a cube with metadata.
         """
@@ -630,7 +643,7 @@ class TestFlowMask:
         assert flowmask._mask.dtype == bool
 
         # compare with another instantiated from array
-        flowmask_comp = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+        flowmask_comp = flowmask_03
 
         assert np.all(flowmask_comp.mask == flowmask.mask)
 
@@ -1037,7 +1050,7 @@ class TestChannelMask:
             _ = ChannelMask.from_Planform(oap_0)
 
     def test_static_from_OAP_and_FlowMask(
-        self, golf_eta_last, golf_cube, oap_0, oap_05
+        self, golf_eta_last, golf_cube, oap_0, oap_05, flowmask_03
     ):
         """
         Test combinations to ensure that arguments passed to array instant
@@ -1050,7 +1063,6 @@ class TestChannelMask:
             elevation_threshold=0,
             flow_threshold=0.3,
         )
-        flowmask_03 = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         mfOAP_03 = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask_03)
 
         channelmask_06 = ChannelMask(
@@ -1069,38 +1081,35 @@ class TestChannelMask:
         assert np.sum(mfOAP_06.integer_mask) < np.sum(mfOAP_03.integer_mask)
 
     def test_static_from_mask_ElevationMask_FlowMask(
-        self, golf_cube, elevation_mask, oap_0
+        self, elevation_mask, oap_0, flowmask_03
     ):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         # build the comparison channelmask from the shared OAP + flowmask
-        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
-        mfem = ChannelMask.from_mask(elevation_mask, flowmask)
-        mfem2 = ChannelMask.from_mask(flowmask, elevation_mask)
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask_03)
+        mfem = ChannelMask.from_mask(elevation_mask, flowmask_03)
+        mfem2 = ChannelMask.from_mask(flowmask_03, elevation_mask)
 
         assert np.all(channelmask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(self, golf_cube, oap_0):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+    def test_static_from_mask_LandMask_FlowMask(self, oap_0, flowmask_03):
         landmask = LandMask.from_Planform(oap_0)
         # build the comparison channelmask from the shared OAP + flowmask
-        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask_03)
 
-        mfem = ChannelMask.from_mask(landmask, flowmask)
-        mfem2 = ChannelMask.from_mask(flowmask, landmask)
+        mfem = ChannelMask.from_mask(landmask, flowmask_03)
+        mfem2 = ChannelMask.from_mask(flowmask_03, landmask)
 
         assert np.all(channelmask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
         assert isinstance(channelmask_comp._mask, xr.core.dataarray.DataArray)
 
-    def test_static_from_masks_LandMask_FlowMask(self, golf_cube, oap_0):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+    def test_static_from_masks_LandMask_FlowMask(self, oap_0, flowmask_03):
         landmask = LandMask.from_Planform(oap_0)
         # build the comparison channelmask from the shared OAP + flowmask
-        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask)
+        channelmask_comp = ChannelMask.from_Planform_and_FlowMask(oap_0, flowmask_03)
 
-        mfem = ChannelMask.from_masks(landmask, flowmask)
-        mfem2 = ChannelMask.from_masks(flowmask, landmask)
+        mfem = ChannelMask.from_masks(landmask, flowmask_03)
+        mfem2 = ChannelMask.from_masks(flowmask_03, landmask)
 
         assert np.all(channelmask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
@@ -1305,7 +1314,7 @@ class TestCenterlineMask:
             _ = CenterlineMask.from_Planform(oap_0)
 
     def test_static_from_OAP_and_FlowMask(
-        self, golf_eta_last, golf_cube, oap_0, oap_05
+        self, golf_eta_last, golf_cube, oap_0, oap_05, flowmask_03
     ):
         """
         Test combinations to ensure that arguments passed to array instant
@@ -1318,7 +1327,6 @@ class TestCenterlineMask:
             elevation_threshold=0,
             flow_threshold=0.3,
         )
-        flowmask_03 = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         mfOAP_03 = CenterlineMask.from_Planform_and_FlowMask(oap_0, flowmask_03)
 
         centerlinemask_06 = CenterlineMask(
@@ -1354,25 +1362,27 @@ class TestCenterlineMask:
         assert np.all(centerlinemask_comp._mask == mfem._mask)
 
     def test_static_from_mask_ElevationMask_FlowMask(
-        self, golf_cube, elevation_mask, oap_0
+        self, elevation_mask, oap_0, flowmask_03
     ):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
         # build the comparison centerlinemask from the shared OAP + flowmask
-        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(oap_0, flowmask)
-        mfem = CenterlineMask.from_mask(elevation_mask, flowmask)
-        mfem2 = CenterlineMask.from_mask(flowmask, elevation_mask)
+        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(
+            oap_0, flowmask_03
+        )
+        mfem = CenterlineMask.from_mask(elevation_mask, flowmask_03)
+        mfem2 = CenterlineMask.from_mask(flowmask_03, elevation_mask)
 
         assert np.all(centerlinemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)
 
-    def test_static_from_mask_LandMask_FlowMask(self, golf_cube, oap_0):
-        flowmask = FlowMask(golf_cube["velocity"][-1, :, :], flow_threshold=0.3)
+    def test_static_from_mask_LandMask_FlowMask(self, oap_0, flowmask_03):
         landmask = LandMask.from_Planform(oap_0)
         # build the comparison centerlinemask from the shared OAP + flowmask
-        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(oap_0, flowmask)
+        centerlinemask_comp = CenterlineMask.from_Planform_and_FlowMask(
+            oap_0, flowmask_03
+        )
 
-        mfem = CenterlineMask.from_mask(landmask, flowmask)
-        mfem2 = CenterlineMask.from_mask(flowmask, landmask)
+        mfem = CenterlineMask.from_mask(landmask, flowmask_03)
+        mfem2 = CenterlineMask.from_mask(flowmask_03, landmask)
 
         assert np.all(centerlinemask_comp._mask == mfem2._mask)
         assert np.all(mfem._mask == mfem2._mask)

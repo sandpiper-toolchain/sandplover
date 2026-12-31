@@ -1,3 +1,5 @@
+import copy
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -7,7 +9,6 @@ from sandplover.cube import DataCube
 from sandplover.cube import StratigraphyCube
 from sandplover.mask import ElevationMask
 from sandplover.plan import Planform
-from sandplover.sample_data.sample_data import golf_sandsuet
 from sandplover.section import CircularSection
 from sandplover.section import DipSection
 from sandplover.section import PathSection
@@ -29,18 +30,18 @@ def nostrat_cube(golf_path):
 
 
 @pytest.fixture(scope="class")
-def withstrat_cube():
+def withstrat_cube(golf_readonly):
     """Class-scoped DataCube with stratigraphy and 'test' strike section."""
-    cube = golf_sandsuet()
+    cube = copy.deepcopy(golf_readonly)
     cube.stratigraphy_from("eta", dz=0.1)
     cube.register_section("test", StrikeSection(distance_idx=5))
     return cube
 
 
 @pytest.fixture(scope="class")
-def strat_cube_pair():
+def strat_cube_pair(golf_readonly):
     """Class-scoped (DataCube, StratigraphyCube) pair with 'test' section on each."""
-    golfcube = golf_sandsuet()
+    golfcube = copy.deepcopy(golf_readonly)
     sc8cube = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
     golfcube.register_section("test", StrikeSection(distance_idx=5))
     sc8cube.register_section("test", StrikeSection(distance_idx=5))
@@ -48,42 +49,40 @@ def strat_cube_pair():
 
 
 @pytest.fixture(scope="class")
-def nostrat_dsv():
+def nostrat_dsv(golf_readonly):
     """Section variable with no stratigraphy, for TestSectionVariableNoStratigraphy."""
-    cube = golf_sandsuet()
+    cube = copy.deepcopy(golf_readonly)
     cube.register_section("test", StrikeSection(distance_idx=5))
     return cube.sections["test"]["velocity"]
 
 
 @pytest.fixture(scope="class")
-def withstrat_dsv():
+def withstrat_dsv(golf_readonly):
     """Section variable with stratigraphy, for TestSectionVariableWithStratigraphy."""
-    cube = golf_sandsuet()
+    cube = copy.deepcopy(golf_readonly)
     cube.stratigraphy_from("eta", dz=0.1)
     cube.register_section("test", StrikeSection(distance_idx=5))
     return cube.sections["test"]["velocity"]
 
 
 @pytest.fixture(scope="class")
-def stratcube_ssv():
+def stratcube_ssv(golf_readonly):
     """Section variable from a StratigraphyCube, for TestSectionCommon."""
-    sc8cube = StratigraphyCube.from_DataCube(golf_sandsuet(), dz=0.1)
+    sc8cube = StratigraphyCube.from_DataCube(copy.deepcopy(golf_readonly), dz=0.1)
     sc8cube.register_section("test", StrikeSection(distance_idx=5))
     return sc8cube.sections["test"]["velocity"]
 
 
 @pytest.fixture(scope="class")
-def golf_elevation_mask():
+def golf_elevation_mask(golf_readonly):
     """Class-scoped ElevationMask from the golf dataset last timestep."""
-    cube = golf_sandsuet()
-    return ElevationMask(cube["eta"][-1], elevation_threshold=0)
+    return ElevationMask(golf_readonly["eta"][-1], elevation_threshold=0)
 
 
 @pytest.fixture(scope="class")
-def golf_planform():
+def golf_planform(golf_readonly):
     """Class-scoped Planform (idx=-1) from the golf dataset."""
-    cube = golf_sandsuet()
-    return Planform(cube, idx=-1)
+    return Planform(golf_readonly, idx=-1)
 
 
 # Test the basics of each different section type
@@ -601,9 +600,9 @@ class TestCubesWithManySections:
 
     @pytest.fixture(scope="class", autouse=True)
     @classmethod
-    def setup_cubes(cls):
+    def setup_cubes(cls, golf_readonly):
         """Create the shared golfcube and sc8cube for all tests in this class."""
-        cls.golfcube = golf_sandsuet()
+        cls.golfcube = copy.deepcopy(golf_readonly)
         cls.sc8cube = StratigraphyCube.from_DataCube(cls.golfcube, dz=0.1)
 
     def test_data_equivalence(self):
