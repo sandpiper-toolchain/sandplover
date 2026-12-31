@@ -20,6 +20,7 @@ from sandplover.strat import _adjust_elevation_by_subsidence
 from sandplover.strat import _determine_strat_coordinates
 from sandplover.strat import compute_boxy_stratigraphy_coordinates
 from sandplover.utils import NoStratigraphyError
+from sandplover.utils import extent_from_coords
 
 
 class BaseCube(abc.ABC):
@@ -147,6 +148,12 @@ class BaseCube(abc.ABC):
 
         # 2) Build coordinate index arrays
         self._dim0_idx = self._dataio[d0]
+        if not isinstance(self._dim0_idx, xr.DataArray):
+            # coordinates from in-memory numpy data are bare arrays, but
+            # sections rely on `cube.z.dims` to name the vertical dimension.
+            self._dim0_idx = xr.DataArray(
+                self._dim0_idx, dims=[d0], coords={d0: self._dim0_idx}, name=d0
+            )
 
         # If second coordinate is a 2-D mesh, collapse to 1-D along each axis
         if np.ndim(self._dataio[d1]) == 2:
@@ -497,14 +504,7 @@ class BaseCube(abc.ABC):
 
         Useful for plotting.
         """
-        _extent = [
-            self.dim2_coords[0],  # dim1, 0
-            self.dim2_coords[-1] + self.dim2_coords[1],  # dim1, end + dx
-            self.dim1_coords[-1] + self.dim1_coords[1],  # dim0, end + dx
-            self.dim1_coords[0],
-        ]  # dim0, 0
-        _extent = [float(e) for e in _extent]  # quickfix list comp
-        return _extent
+        return extent_from_coords(self.dim1_coords, self.dim2_coords)
 
     @property
     def extent_flipud(self):
@@ -857,7 +857,8 @@ class DataCube(BaseCube):
             # use the name of the first dimension, to enable
             #   unlabeled np.ndarrays and flexible name for time
             dim0_name = self.dataio.dims[0]
-            dim0_coord = np.array(self.dataio.dataset[dim0_name])
+            # index the io layer (not `.dataset`) so dict-built cubes work
+            dim0_coord = np.array(self.dataio[dim0_name])
             _t = np.expand_dims(dim0_coord, axis=(1, 2))
             _obj = xr.DataArray(
                 np.tile(_t, (1, *self.shape[1:])),

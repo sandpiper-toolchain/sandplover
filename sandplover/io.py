@@ -534,7 +534,10 @@ class DictionaryIO(BaseIO):
             under = xr_arrays[0]
             self.dims = list(under.dims)
             self.coords = [under.coords[d].data for d in self.dims]
-            self.dimensions = dict(zip(self.dims, self.coords, strict=True))
+            # keep coordinates as DataArrays (not bare ndarrays) in
+            # `dimensions`, to match the NetCDFIO behavior; downstream code
+            # (e.g., sections) relies on `cube.z.dims`.
+            self.dimensions = {d: under.coords[d] for d in self.dims}
             self.known_coords = self.dims
             return
 

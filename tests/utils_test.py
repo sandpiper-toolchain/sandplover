@@ -9,8 +9,10 @@ import pytest
 from sandplover.mobility import calculate_channel_abandonment
 from sandplover.utils import NoStratigraphyError
 from sandplover.utils import curve_fit
+from sandplover.utils import extent_from_coords
 from sandplover.utils import format_number
 from sandplover.utils import format_table
+from sandplover.utils import guess_land_width_from_land
 from sandplover.utils import line_to_cells
 from sandplover.utils import runtime_from_log
 
@@ -188,3 +190,22 @@ def test_time_from_log_sampledataset(tmp_path, golf_path):
     # elapsed time should exceed 0, but exact time will vary
     assert isinstance(elapsed_time, float)
     assert elapsed_time > 0
+
+
+def test_deprecated_inference():
+    with pytest.raises(NotImplementedError):
+        guess_land_width_from_land(None)
+
+
+class TestExtentFromCoords:
+    def test_zero_origin(self):
+        _ext = extent_from_coords(np.arange(0, 10, 2.0), np.arange(0, 30, 3.0))
+        assert _ext == [0.0, 30.0, 10.0, 0.0]
+
+    def test_nonzero_origin(self):
+        _ext = extent_from_coords(np.linspace(-1, 1, 5), np.linspace(-2, 0, 5))
+        assert _ext == pytest.approx([-2.0, 0.5, 1.5, -1.0])
+
+    def test_returns_floats(self):
+        _ext = extent_from_coords(np.arange(3), np.arange(4))
+        assert all(isinstance(e, float) for e in _ext)
