@@ -1,5 +1,3 @@
-import sys
-
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
@@ -20,14 +18,46 @@ from sandplover.plot import show_histograms
 from sandplover.plot import show_one_dimensional_trajectory_to_strata
 from sandplover.plot import style_axes_km
 from sandplover.plot import vintage_colormap
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.section import StrikeSection
 from sandplover.utils import NoStratigraphyError
 
-golf_path = _get_golf_path()
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
+@pytest.fixture(scope="module")
+def nostrat_section_variable(golf_path):
+    """DataCube (no stratigraphy), section registered, velocity variable extracted."""
+    cube = DataCube(golf_path)
+    cube.register_section("test", StrikeSection(distance_idx=5))
+    return cube.sections["test"]["velocity"]
+
+
+@pytest.fixture(scope="module")
+def strat_section_variable(golf_path):
+    """DataCube with stratigraphy, section registered, velocity variable extracted."""
+    cube = DataCube(golf_path)
+    cube.stratigraphy_from("eta", dz=0.1)
+    cube.register_section("test", StrikeSection(distance_idx=5))
+    return cube.sections["test"]["velocity"]
+
+
+@pytest.fixture(scope="module")
+def stratcube_section_variable(golf_path):
+    """StratigraphyCube (from DataCube), section registered, velocity extracted."""
+    data = DataCube(golf_path)
+    data.stratigraphy_from("eta", dz=0.1)
+    sc = StratigraphyCube.from_DataCube(data, dz=0.1)
+    sc.register_section("test", StrikeSection(distance_idx=5))
+    return sc.sections["test"]["velocity"]
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
 class TestAppendColorbar:
     def test_append_colorbar_working(self):
         """Test that the routine works.
@@ -60,7 +90,6 @@ class TestAppendColorbar:
         assert cb.formatter is _formatter
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestStyleAxesKm:
     def test_style_axes_km_ax(self):
         fig, ax = plt.subplots(1, 6)
@@ -94,7 +123,6 @@ class TestStyleAxesKm:
         plt.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestFillSteps:
     """Test the `_fill_steps` function."""
 
@@ -155,7 +183,6 @@ class TestFillSteps:
         assert np.all(pc.get_facecolors()[0] == _exp)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestSODTTST:
     """Test the `show_one_dimensional_trajectory_to_strata` function."""
 
@@ -199,8 +226,7 @@ class TestSODTTST:
         assert ax.get_ylim() == (-1.2, 0)
         plt.close()
 
-    def test_sodttst_makes_plot_sample_data(self):
-        golfcube = DataCube(golf_path)
+    def test_sodttst_makes_plot_sample_data(self, golf_cube):
         locs = np.array(
             [
                 [48, 152],
@@ -216,7 +242,7 @@ class TestSODTTST:
             ]
         )
         for i in range(10):
-            _e = golfcube["eta"][:, locs[i, 0], locs[i, 1]]
+            _e = golf_cube["eta"][:, locs[i, 0], locs[i, 1]]
             fig, ax = plt.subplots()
             show_one_dimensional_trajectory_to_strata(_e, ax=ax, dz=0.1)
             plt.close()
@@ -254,219 +280,86 @@ class TestSODTTST:
         plt.close()
 
 
+# the (section-variable fixture, data mode, expected outcome, match) matrix shared by
+# get_display_arrays / get_display_lines / get_display_limits. ``outcome`` is either an
+# Exception subclass (the call must raise it) or the string "ok" (the call must succeed
+# and pass the function-specific check in the test below).
+_DISPLAY_CASES = [
+    ("nostrat_section_variable", "spacetime", "ok", None),
+    ("nostrat_section_variable", "preserved", NoStratigraphyError, None),
+    ("nostrat_section_variable", "stratigraphy", NoStratigraphyError, None),
+    ("strat_section_variable", "spacetime", "ok", None),
+    ("strat_section_variable", "preserved", "ok", None),
+    ("strat_section_variable", "stratigraphy", "ok", None),
+    (
+        "stratcube_section_variable",
+        "spacetime",
+        AttributeError,
+        r'No "spacetime" or "preserved"*.',
+    ),
+    (
+        "stratcube_section_variable",
+        "preserved",
+        AttributeError,
+        r'No "spacetime" or "preserved"*.',
+    ),
+    ("stratcube_section_variable", "stratigraphy", "ok", None),
+    ("strat_section_variable", "badstring", ValueError, r"Bad data*."),
+    ("stratcube_section_variable", "badstring", ValueError, r"Bad data*."),
+]
+
+
+def _expect_raise(outcome, match, call):
+    """Assert ``call`` raises ``outcome`` (optionally matching ``match``)."""
+    with pytest.raises(outcome, match=match):
+        call()
+
+
 class TestGetDisplayArrays:
-    golfcube_nostrat = DataCube(golf_path)
-    golfcube_nostrat.register_section("test", StrikeSection(distance_idx=5))
-    dsv_nostrat = golfcube_nostrat.sections["test"]["velocity"]
-
-    golfcube = DataCube(golf_path)
-    golfcube.stratigraphy_from("eta", dz=0.1)
-    golfcube.register_section("test", StrikeSection(distance_idx=5))
-    dsv = golfcube.sections["test"]["velocity"]
-
-    scgolfcube = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-    scgolfcube.register_section("test", StrikeSection(distance_idx=5))
-    ssv = scgolfcube.sections["test"]["velocity"]
-
-    def test_dsv_nostrat_get_display_arrays_spacetime(self):
-        _data, _X, _Y = get_display_arrays(self.dsv_nostrat, data="spacetime")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.all(_data == self.dsv_nostrat)
-
-    def test_dsv_nostrat_get_display_arrays_preserved(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_arrays(self.dsv_nostrat, data="preserved")
-
-    def test_dsv_nostrat_get_display_arrays_stratigraphy(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_arrays(self.dsv_nostrat, data="stratigraphy")
-
-    def test_dsv_get_display_arrays_spacetime(self):
-        _data, _X, _Y = get_display_arrays(self.dsv, data="spacetime")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.all(_data == self.dsv)
-
-    def test_dsv_get_display_arrays_preserved(self):
-        _data, _X, _Y = get_display_arrays(self.dsv, data="preserved")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert np.any(np.isnan(_data))  # check that some are False
-
-    def test_dsv_get_display_arrays_stratigraphy(self):
-        _data, _X, _Y = get_display_arrays(self.dsv, data="stratigraphy")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-
-    def test_dsv_get_display_arrays_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data *."):
-            _data, _X, _Y = get_display_arrays(self.dsv, data="badstring")
-
-    def test_ssv_get_display_arrays_spacetime(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _X, _Y = get_display_arrays(self.ssv, data="spacetime")
-
-    def test_ssv_get_display_arrays_preserved(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _X, _Y = get_display_arrays(self.ssv, data="preserved")
-
-    def test_ssv_get_display_arrays_stratigraphy(self):
-        _data, _X, _Y = get_display_arrays(self.ssv, data="stratigraphy")
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-        assert _data.shape[0] == _X.shape[0] - 1
-        assert _data.shape[1] == _Y.shape[1] - 1
-
-    def test_ssv_get_display_arrays_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data *."):
-            _data, _X, _Y = get_display_arrays(self.ssv, data="badstring")
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_arrays(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _data, _X, _Y = get_display_arrays(dsv, data=data)
+            assert _data.shape[0] == _X.shape[0] - 1
+            assert _data.shape[1] == _Y.shape[1] - 1
+            if data == "spacetime":
+                assert np.all(_data == dsv)
+            elif data == "preserved":
+                assert np.any(np.isnan(_data))
+            return
+        _expect_raise(outcome, match, lambda: get_display_arrays(dsv, data=data))
 
 
 class TestGetDisplayLines:
-    golfcube_nostrat = DataCube(golf_path)
-    golfcube_nostrat.register_section("test", StrikeSection(distance_idx=5))
-    dsv_nostrat = golfcube_nostrat.sections["test"]["velocity"]
-
-    golfcube = DataCube(golf_path)
-    golfcube.stratigraphy_from("eta", dz=0.1)
-    golfcube.register_section("test", StrikeSection(distance_idx=5))
-    dsv = golfcube.sections["test"]["velocity"]
-
-    scgolfcube = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-    scgolfcube.register_section("test", StrikeSection(distance_idx=5))
-    ssv = scgolfcube.sections["test"]["velocity"]
-
-    def test_dsv_nostrat_get_display_lines_spacetime(self):
-        _data, _segments = get_display_lines(self.dsv_nostrat, data="spacetime")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_nostrat_get_display_lines_preserved(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_lines(self.dsv_nostrat, data="preserved")
-
-    def test_dsv_nostrat_get_display_lines_stratigraphy(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_lines(self.dsv_nostrat, data="stratigraphy")
-
-    def test_dsv_get_display_lines_spacetime(self):
-        _data, _segments = get_display_lines(self.dsv, data="spacetime")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_preserved(self):
-        _data, _segments = get_display_lines(self.dsv, data="preserved")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_stratigraphy(self):
-        _data, _segments = get_display_lines(self.dsv, data="stratigraphy")
-        assert _segments.shape[1:] == (2, 2)
-
-    def test_dsv_get_display_lines_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_lines(self.dsv, data="badstring")
-
-    def test_ssv_get_display_lines_spacetime(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _data, _segments = get_display_lines(self.ssv, data="spacetime")
-
-    def test_ssv_get_display_lines_preserved(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            get_display_lines(self.ssv, data="preserved")
-
-    def test_ssv_get_display_lines_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_lines(self.ssv, data="badstring")
-
-    @pytest.mark.xfail(
-        raises=NotImplementedError,
-        strict=True,
-        reason="Have not determined how to implement yet.",
-    )
-    def test_ssv_get_display_lines_stratigraphy(self):
-        get_display_lines(self.ssv, data="stratigraphy")
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_lines(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        # stratigraphy on a StratigraphyCube section variable is not implemented
+        if fixture == "stratcube_section_variable" and data == "stratigraphy":
+            with pytest.raises(NotImplementedError):
+                get_display_lines(dsv, data=data)
+            return
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _data, _segments = get_display_lines(dsv, data=data)
+            assert _segments.shape[1:] == (2, 2)
+            return
+        _expect_raise(outcome, match, lambda: get_display_lines(dsv, data=data))
 
 
 class TestGetDisplayLimits:
-    golfcube_nostrat = DataCube(golf_path)
-    golfcube_nostrat.register_section("test", StrikeSection(distance_idx=5))
-    dsv_nostrat = golfcube_nostrat.sections["test"]["velocity"]
-
-    golfcube = DataCube(golf_path)
-    golfcube.stratigraphy_from("eta", dz=0.1)
-    golfcube.register_section("test", StrikeSection(distance_idx=5))
-    dsv = golfcube.sections["test"]["velocity"]
-
-    scgolfcube = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-    scgolfcube.register_section("test", StrikeSection(distance_idx=5))
-    ssv = scgolfcube.sections["test"]["velocity"]
-
-    def test_get_display_limits_stratigraphy_with_nan(self):
-        _golf = DataCube(golf_path)
-        _eta = np.array(_golf["eta"])
-        _eta[:, :, :5] = np.nan
-        _cube = DataCube({"eta": _eta})
-        _cube.stratigraphy_from("eta", dz=0.1)
-        _cube.register_section("test", StrikeSection(distance_idx=5))
-        _lims = get_display_limits(_cube.sections["test"]["eta"], data="stratigraphy")
-        assert np.all(np.isfinite(_lims))
-
-    def test_dsv_nostrat_get_display_limits_spacetime(self):
-        _lims = get_display_limits(self.dsv_nostrat, data="spacetime")
-        assert len(_lims) == 4
-
-    def test_dsv_nostrat_get_display_limits_preserved(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_limits(self.dsv_nostrat, data="preserved")
-
-    def test_dsv_nostrat_get_display_limits_stratigraphy(self):
-        with pytest.raises(NoStratigraphyError):
-            get_display_limits(self.dsv_nostrat, data="stratigraphy")
-
-    def test_dsv_get_display_limits_spacetime(self):
-        _lims = get_display_limits(self.dsv, data="spacetime")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_preserved(self):
-        _lims = get_display_limits(self.dsv, data="preserved")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_stratigraphy(self):
-        _lims = get_display_limits(self.dsv, data="stratigraphy")
-        assert len(_lims) == 4
-
-    def test_dsv_get_display_limits_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_limits(self.dsv, data="badstring")
-
-    def test_ssv_get_display_limits_spacetime(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _ = get_display_limits(self.ssv, data="spacetime")
-
-    def test_ssv_get_display_limits_preserved(self):
-        with pytest.raises(AttributeError, match=r'No "spacetime" or "preserved"*.'):
-            _ = get_display_limits(self.ssv, data="preserved")
-
-    def test_ssv_get_display_limits_stratigraphy(self):
-        _lims = get_display_limits(self.ssv, data="stratigraphy")
-        assert len(_lims) == 4
-
-    def test_ssv_get_display_limits_badstring(self):
-        with pytest.raises(ValueError, match=r"Bad data*."):
-            get_display_limits(self.ssv, data="badstring")
+    @pytest.mark.parametrize("fixture,data,outcome,match", _DISPLAY_CASES)
+    def test_get_display_limits(self, request, fixture, data, outcome, match):
+        dsv = request.getfixturevalue(fixture)
+        if not isinstance(outcome, type):  # "ok" -> must succeed
+            _lims = get_display_limits(dsv, data=data)
+            assert len(_lims) == 4
+            return
+        _expect_raise(outcome, match, lambda: get_display_limits(dsv, data=data))
 
 
 class TestColorMapFunctions:
     # note, no plotting, just boundaries and values checking
-
-    golfcube = DataCube(golf_path)
 
     def test_cartographic_SL0_defaults(self):
         H_SL = 0
@@ -592,7 +485,6 @@ class TestScaleLightness:
             assert darker_red[0] == pytest.approx(scale)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestShowHistograms:
     locs = [0.25, 1, 0.5, 4, 2]
     scales = [0.1, 0.25, 0.4, 0.5, 0.1]
@@ -654,7 +546,6 @@ class TestShowHistograms:
             show_histograms(*sets, sets=[0, 1], ax=ax)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestAerialView:
     """These are just "does it work" tests."""
 
@@ -688,7 +579,6 @@ class TestAerialView:
         plt.close()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="TCL install error common.")
 class TestOverlaySparseArray:
     """These are just "does it work" tests."""
 

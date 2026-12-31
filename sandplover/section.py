@@ -776,8 +776,11 @@ class BaseSection(abc.ABC):
         # add the trace
         ax.plot(_x, _y, *args, label=_label, **kwargs)
 
-        # if autscale is false, reset the axes
-        if not autoscale:
+        # if autoscale is false, reset the axes to their prior limits;
+        # otherwise let the view rescale to include the plotted trace
+        if autoscale:
+            ax.autoscale()
+        else:
             ax.set_xlim(*lims[0])
             ax.set_ylim(*lims[1])
 

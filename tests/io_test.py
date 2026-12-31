@@ -8,11 +8,26 @@ import xarray as xr
 
 from sandplover.io import DictionaryIO
 from sandplover.io import NetCDFIO
-from sandplover.sample_data.sample_data import _get_golf_path
 from sandplover.sample_data.sample_data import _get_landsat_path
 
-golf_path = _get_golf_path()
 hdf_path = _get_landsat_path()
+
+
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def golf_io(golf_path):
+    """Fresh NetCDFIO from the golf dataset."""
+    return NetCDFIO(golf_path)
+
+
+@pytest.fixture
+def hdf_io():
+    """Fresh NetCDFIO from the Landsat HDF5 dataset."""
+    return NetCDFIO(hdf_path)
 
 
 @pytest.fixture
@@ -33,36 +48,33 @@ def empty_txt_file(tmp_path):
     return p
 
 
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+
 class TestNetCDFIO:
-    def test_netcdf_io_init(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert netcdf_io.io_type == "file"
-        assert netcdf_io._engine == "netcdf4"
-        assert len(netcdf_io._in_memory_variables) == 0
+    def test_netcdf_io_init(self, golf_io):
+        assert golf_io.io_type == "file"
+        assert golf_io._engine == "netcdf4"
+        assert len(golf_io._in_memory_variables) == 0
 
-    def test_netcdf_io_keys(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io.keys) > 3
+    def test_netcdf_io_keys(self, golf_io):
+        assert len(golf_io.keys) > 3
 
-    def test_netcdf_io_nomemory(self):
-        netcdf_io = NetCDFIO(golf_path)
-        dataset_size = sys.getsizeof(netcdf_io.dataset)
-        inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
-
+    def test_netcdf_io_nomemory(self, golf_io):
         var = "velocity"
         # slice the dataset directly
-        velocity_arr = netcdf_io.dataset[var].data[:, 10, :]
+        velocity_arr = golf_io.dataset[var].data[:, 10, :]
         assert len(velocity_arr.shape) == 2
-        assert type(velocity_arr) is np.ndarray
+        assert isinstance(velocity_arr, np.ndarray)
 
-        dataset_size_after = sys.getsizeof(netcdf_io.dataset)
-        inmemory_size_after = sys.getsizeof(netcdf_io._in_memory_variables)
-
-        assert dataset_size == dataset_size_after
-        assert inmemory_size == inmemory_size_after
+        # slicing the dataset directly should not populate the in-memory cache
+        assert len(golf_io._in_memory_variables) == 0
 
     @pytest.mark.xfail()
-    def test_netcdf_io_intomemory_direct(self):
+    def test_netcdf_io_intomemory_direct(self, golf_path):
+        # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
         inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
@@ -81,7 +93,8 @@ class TestNetCDFIO:
         assert sys.getsizeof(_arr) > 1000
 
     @pytest.mark.xfail()
-    def test_netcdf_io_intomemory_read(self):
+    def test_netcdf_io_intomemory_read(self, golf_path):
+        # xfail test with non-default constructor args; cannot use the shared fixture.
         netcdf_io = NetCDFIO(golf_path, "netcdf")
         dataset_size = sys.getsizeof(netcdf_io.dataset)
         inmemory_size = sys.getsizeof(netcdf_io._in_memory_variables)
@@ -100,63 +113,53 @@ class TestNetCDFIO:
         assert dataset_size == dataset_size_after
         assert inmemory_size < inmemory_size_after
 
-    def test_hdf5_io_init_without_engine(self):
-        netcdf_io = NetCDFIO(hdf_path)
+    @pytest.mark.parametrize(
+        "kwargs", [{}, {"engine": "h5netcdf"}], ids=["auto", "explicit"]
+    )
+    def test_hdf5_io_init(self, kwargs):
+        netcdf_io = NetCDFIO(hdf_path, **kwargs)
         assert netcdf_io.io_type == "file"
         assert netcdf_io._engine == "h5netcdf"
         assert len(netcdf_io._in_memory_variables) == 0
 
-    def test_hdf5_io_init_with_engine(self):
-        netcdf_io = NetCDFIO(hdf_path, engine="h5netcdf")
-        assert netcdf_io.io_type == "file"
-        assert netcdf_io._engine == "h5netcdf"
-        assert len(netcdf_io._in_memory_variables) == 0
+    def test_hdf5_io_keys(self, hdf_io):
+        assert len(hdf_io.keys) == 7
 
-    def test_hdf5_io_keys(self):
-        hdf5_io = NetCDFIO(hdf_path)
-        assert len(hdf5_io.keys) == 7
+    def test_netcdf_io_init_errors(self, empty_netcdf_file, empty_txt_file):
+        cases = [
+            ("badpath", FileNotFoundError),
+            (empty_netcdf_file, NotImplementedError),
+            (empty_txt_file, TypeError),
+        ]
+        for path, error in cases:
+            with pytest.raises(error):
+                NetCDFIO(path)
 
-    def test_nofile(self):
-        with pytest.raises(FileNotFoundError):
-            NetCDFIO("badpath")
-
-    def test_empty_file(self, empty_netcdf_file):
-        assert empty_netcdf_file.is_file()
-        with pytest.raises(NotImplementedError):
-            NetCDFIO(empty_netcdf_file)
-
-    def test_invalid_file(self, empty_txt_file):
-        assert empty_txt_file.is_file()
-        with pytest.raises(TypeError):
-            NetCDFIO(empty_txt_file)
-
-    def test_readvar_intomemory(self):
-        netcdf_io = NetCDFIO(golf_path, auxdata_path="meta")
+    def test_readvar_intomemory(self, golf_meta_path):
+        # Needs the legacy file's auxdata_path="meta" group; use golf_meta_path.
+        netcdf_io = NetCDFIO(golf_meta_path, auxdata_path="meta")
         assert netcdf_io._in_memory_variables == {}
 
         netcdf_io.read("eta")
-        assert ("eta" in netcdf_io._in_memory_variables) is True
+        assert "eta" in netcdf_io._in_memory_variables
 
-    def test_readvar_intomemory_error(self):
-        netcdf_io = NetCDFIO(golf_path)
-        assert netcdf_io._in_memory_variables == {}
+    def test_readvar_intomemory_error(self, golf_io):
+        assert golf_io._in_memory_variables == {}
 
         with pytest.raises(KeyError):
-            netcdf_io.read("nonexistant")
+            golf_io.read("nonexistant")
 
-    def test_netcdf_no_metadata(self):
+    def test_netcdf_no_metadata(self, golf_io):
         # works fine, because there is no `connect` call in io init
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io._in_memory_variables) == 0
+        assert len(golf_io._in_memory_variables) == 0
 
-    def test_register_variable(self):
+    def test_register_variable(self, golf_io):
         # this private method assumes shape already validated by cube, so we
         # just verify here that the method is callable
-        netcdf_io = NetCDFIO(golf_path)
-        assert len(netcdf_io._in_memory_variables) == 0
-        netcdf_io._register_variable("test", np.zeros((100, 100)))
-        assert len(netcdf_io._in_memory_variables) == 1
-        assert "test" in netcdf_io.known_variables
+        assert len(golf_io._in_memory_variables) == 0
+        golf_io._register_variable("test", np.zeros((100, 100)))
+        assert len(golf_io._in_memory_variables) == 1
+        assert "test" in golf_io.known_variables
 
 
 class TestDictionaryIO:
@@ -167,9 +170,12 @@ class TestDictionaryIO:
         "velocity": np.random.normal(size=_shape),
     }
 
-    def test_create_from_xarray_data(self):
-        dict_io = DictionaryIO(self.dict_xr)
-        assert ("eta" in dict_io._in_memory_variables) is True
+    @pytest.mark.parametrize(
+        "kwargs", [{}, {"dimensions": (3, 4, 5)}], ids=["no_dims", "dims_ignored"]
+    )
+    def test_create_from_xarray_data(self, kwargs):
+        dict_io = DictionaryIO(self.dict_xr, **kwargs)
+        assert "eta" in dict_io._in_memory_variables
         assert isinstance(dict_io["eta"], xr.core.dataarray.DataArray)
 
     def test_create_with_auxdata(self):
@@ -182,15 +188,10 @@ class TestDictionaryIO:
         assert isinstance(dict_io_dict["eta"], np.ndarray)
         assert isinstance(dict_io_dict.aux["eta"], np.ndarray)
 
-    def test_dimensions_ignored_if_xarray(self):
-        dict_io = DictionaryIO(self.dict_xr, dimensions=(3, 4, 5))
-        assert ("eta" in dict_io._in_memory_variables) is True
-        assert isinstance(dict_io["eta"], xr.core.dataarray.DataArray)
-
     def test_create_from_numpy_data_nodims(self):
         dict_io = DictionaryIO(self.dict_np)
-        assert ("eta" in dict_io._in_memory_variables) is True
-        assert ("velocity" in dict_io._in_memory_variables) is True
+        assert "eta" in dict_io._in_memory_variables
+        assert "velocity" in dict_io._in_memory_variables
         assert isinstance(dict_io["eta"], np.ndarray)
         assert isinstance(dict_io["dim0"], np.ndarray)
 
@@ -203,39 +204,37 @@ class TestDictionaryIO:
                 "y": np.arange(self._shape[2]),
             },
         )
-        assert ("eta" in dict_io._in_memory_variables) is True
-        assert ("velocity" in dict_io._in_memory_variables) is True
+        assert "eta" in dict_io._in_memory_variables
+        assert "velocity" in dict_io._in_memory_variables
         assert isinstance(dict_io["eta"], np.ndarray)
         assert isinstance(dict_io["time"], np.ndarray)
         assert isinstance(dict_io["x"], np.ndarray)
         assert isinstance(dict_io["y"], np.ndarray)
         assert np.all(dict_io["eta"] == self.dict_np["eta"])
 
-    def test_bad_dimensions_types(self):
+    @pytest.mark.parametrize("bad_dims", [(3, 4, 5), 1, "string", ["list", "string"]])
+    def test_bad_dimensions_types(self, bad_dims):
         with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=(3, 4, 5))
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=1)
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions="string")
-        with pytest.raises(TypeError, match=r".* type for `dimensions` .*"):
-            _ = DictionaryIO(self.dict_np, dimensions=["list", "string"])
+            _ = DictionaryIO(self.dict_np, dimensions=bad_dims)
 
-    def test_bad_dimensions_length(self):
-        with pytest.raises(ValueError, match=r"`dimensions` must .*"):
-            _ = DictionaryIO(self.dict_np, dimensions={})
-
-    def test_bad_dimensions_shape_mismatch(self):
-        with pytest.raises(ValueError, match=r"Shape of `dimensions` .*"):
-            # note dim2 and dim1 are switchd below!
-            DictionaryIO(
-                self.dict_np,
-                dimensions={
-                    "time": np.arange(self._shape[0]),
-                    "x": np.arange(self._shape[2]),
-                    "y": np.arange(self._shape[1]),
+    @pytest.mark.parametrize(
+        "dimensions,expected_error,match",
+        [
+            ({}, ValueError, r"`dimensions` must .*"),
+            (
+                {
+                    "time": np.arange(_shape[0]),
+                    "x": np.arange(_shape[2]),
+                    "y": np.arange(_shape[1]),
                 },
-            )
+                ValueError,
+                r"Shape of `dimensions` .*",
+            ),
+        ],
+    )
+    def test_dictionary_io_dimension_errors(self, dimensions, expected_error, match):
+        with pytest.raises(expected_error, match=match):
+            DictionaryIO(self.dict_np, dimensions=dimensions)
 
     def test_not_implemented_methods(self):
         dict_io = DictionaryIO(self.dict_xr)
@@ -263,7 +262,7 @@ class TestDictionaryIO:
         assert dict_io.dims == list(dims.keys())
         for k in dims:
             assert np.array_equal(dict_io[k], np.asarray(dims[k]))
-        assert ("station_id" in dict_io._in_memory_variables) is True
+        assert "station_id" in dict_io._in_memory_variables
         assert dict_io["temperature"].shape == shape
 
     def test_dict_no_3d_with_dimensions_works(self):
@@ -287,7 +286,7 @@ class TestDictionaryIO:
         # this private method assumes shape already validated by cube, so we
         # just verify here that the method is callable
         dict_io = DictionaryIO(self.dict_xr)
-        assert ("eta" in dict_io._in_memory_variables) is True
+        assert "eta" in dict_io._in_memory_variables
         assert len(dict_io._in_memory_variables) == 1
         dict_io._register_variable("test", np.zeros((100, 100)))
         assert len(dict_io._in_memory_variables) == 2

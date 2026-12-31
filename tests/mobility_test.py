@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from sandplover.cube import DataCube
 from sandplover.mask import ChannelMask
 from sandplover.mask import LandMask
 from sandplover.mobility import _calculate_temporal_linear_slope
@@ -15,158 +14,175 @@ from sandplover.mobility import calculate_planform_overlap
 from sandplover.mobility import calculate_reworking_fraction
 from sandplover.mobility import channel_presence
 from sandplover.mobility import check_inputs
-from sandplover.sample_data.sample_data import _get_golf_path
 
-# golf
-golf_path = _get_golf_path()
-golfcube = DataCube(golf_path)
 
-# define some masks once up top
-chmask = []
-landmask = []
-for i in range(20, 23):
-    chmask.append(
-        ChannelMask(
-            golfcube["eta"][i, :, :],
-            golfcube["velocity"][i, :, :],
-            elevation_threshold=0,
-            flow_threshold=0.3,
+@pytest.fixture(scope="module")
+def chmask_list(golf_readonly):
+    """Three ChannelMask objects for timesteps 20-22."""
+    result = []
+    for i in range(20, 23):
+        result.append(
+            ChannelMask(
+                golf_readonly["eta"][i, :, :],
+                golf_readonly["velocity"][i, :, :],
+                elevation_threshold=0,
+                flow_threshold=0.3,
+            )
         )
-    )
-    landmask.append(LandMask(golfcube["eta"][i, :, :], elevation_threshold=0))
-
-# make them into xarrays (list of xarrays)
-dims = ("time", "x", "y")  # assumes an ultimate t-x-y shape
-coords = {
-    "time": np.arange(1),
-    "x": np.arange(chmask[0].mask.shape[0]),
-    "y": np.arange(chmask[0].mask.shape[1]),
-}
-# channel masks
-ch_xarr = [
-    xr.DataArray(
-        data=np.reshape(
-            chmask[i].mask.data, (1, chmask[i].mask.shape[0], chmask[i].mask.shape[1])
-        ),
-        coords=coords,
-        dims=dims,
-    )
-    for i in range(len(chmask))
-]
-# land masks
-land_xarr = [
-    xr.DataArray(
-        data=np.reshape(
-            landmask[i].mask.data,
-            (1, landmask[i].mask.shape[0], landmask[i].mask.shape[1]),
-        ),
-        coords=coords,
-        dims=dims,
-    )
-    for i in range(len(landmask))
-]
-
-# convert them to ndarrays
-ch_arr = np.zeros((3, chmask[0].shape[0], chmask[0].shape[1]))
-land_arr = np.zeros((3, chmask[0].shape[0], chmask[0].shape[1]))
-ch_arr_list = []
-land_arr_list = []
-for i in range(3):
-    ch_arr[i, ...] = ch_xarr[i].data
-    land_arr[i, ...] = land_xarr[i].data
-    ch_arr_list.append(ch_xarr[i].data.squeeze())
-    land_arr_list.append(land_xarr[i].data.squeeze())
+    return result
 
 
-def test_check_input_list_of_mask():
-    """Test that a sandplover.mask.BaseMask type can be used."""
-    # call checker function
-    assert isinstance(chmask, list)
-    chmap, landmap, basevalues, time_window, dim0 = check_inputs(
-        chmask, basevalues_idx=[0], window_idx=1, landmap=landmask
-    )
-    # assert types
+@pytest.fixture(scope="module")
+def landmask_list(golf_readonly):
+    """Three LandMask objects for timesteps 20-22."""
+    result = []
+    for i in range(20, 23):
+        result.append(LandMask(golf_readonly["eta"][i, :, :], elevation_threshold=0))
+    return result
+
+
+@pytest.fixture(scope="module")
+def ch_xarr_list(chmask_list):
+    """Channel masks as a list of 3-D xarray DataArrays (1 × x × y)."""
+    dims = ("time", "x", "y")
+    coords = {
+        "time": np.arange(1),
+        "x": np.arange(chmask_list[0].mask.shape[0]),
+        "y": np.arange(chmask_list[0].mask.shape[1]),
+    }
+    return [
+        xr.DataArray(
+            data=np.reshape(
+                chmask_list[i].mask.data,
+                (1, chmask_list[i].mask.shape[0], chmask_list[i].mask.shape[1]),
+            ),
+            coords=coords,
+            dims=dims,
+        )
+        for i in range(len(chmask_list))
+    ]
+
+
+@pytest.fixture(scope="module")
+def land_xarr_list(landmask_list, chmask_list):
+    """Land masks as a list of 3-D xarray DataArrays (1 × x × y)."""
+    dims = ("time", "x", "y")
+    coords = {
+        "time": np.arange(1),
+        "x": np.arange(chmask_list[0].mask.shape[0]),
+        "y": np.arange(chmask_list[0].mask.shape[1]),
+    }
+    return [
+        xr.DataArray(
+            data=np.reshape(
+                landmask_list[i].mask.data,
+                (1, landmask_list[i].mask.shape[0], landmask_list[i].mask.shape[1]),
+            ),
+            coords=coords,
+            dims=dims,
+        )
+        for i in range(len(landmask_list))
+    ]
+
+
+@pytest.fixture(scope="module")
+def ch_arr_and_list(ch_xarr_list, chmask_list):
+    """Returns (ch_arr_3d, ch_arr_list_2d) as plain ndarrays."""
+    ch_arr = np.zeros((3, chmask_list[0].shape[0], chmask_list[0].shape[1]))
+    ch_arr_list = []
+    for i in range(3):
+        ch_arr[i, ...] = ch_xarr_list[i].data
+        ch_arr_list.append(ch_xarr_list[i].data.squeeze())
+    return ch_arr, ch_arr_list
+
+
+@pytest.fixture(scope="module")
+def land_arr_and_list(land_xarr_list, chmask_list):
+    """Returns (land_arr_3d, land_arr_list_2d) as plain ndarrays."""
+    land_arr = np.zeros((3, chmask_list[0].shape[0], chmask_list[0].shape[1]))
+    land_arr_list = []
+    for i in range(3):
+        land_arr[i, ...] = land_xarr_list[i].data
+        land_arr_list.append(land_xarr_list[i].data.squeeze())
+    return land_arr, land_arr_list
+
+
+# ---------------------------------------------------------------------------
+# Tests — check_inputs with golf-derived masks / arrays
+# ---------------------------------------------------------------------------
+
+
+def _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0):
+    """Common output assertions shared by the valid-input ``check_inputs`` tests."""
     assert dim0 == "time"
-    assert isinstance(chmap, xr.DataArray) is True
-    assert isinstance(landmap, xr.DataArray) is True
+    assert isinstance(chmap, xr.DataArray)
+    assert isinstance(landmap, xr.DataArray)
     assert len(np.shape(chmap)) == 3
     assert len(np.shape(landmap)) == 3
-    assert isinstance(basevalues, list) is True
-    assert isinstance(time_window, int) is True
+    assert isinstance(basevalues, list)
+    assert isinstance(time_window, int)
 
 
-def test_check_input_single_mask_error():
+def test_check_input_list_of_mask(chmask_list, landmask_list):
     """Test that a sandplover.mask.BaseMask type can be used."""
-    # call checker function
+    assert isinstance(chmask_list, list)
+    chmap, landmap, basevalues, time_window, dim0 = check_inputs(
+        chmask_list, basevalues_idx=[0], window_idx=1, landmap=landmask_list
+    )
+    _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0)
+
+
+def test_check_input_single_mask_error(chmask_list, landmask_list):
+    """A single Mask (rather than a list) should raise a TypeError."""
     with pytest.raises(TypeError, match=r"Cannot input a Mask .*"):
         chmap, landmap, basevalues, time_window, dim0 = check_inputs(
-            chmask[0], basevalues_idx=[0], window_idx=1, landmap=landmask[0]
+            chmask_list[0], basevalues_idx=[0], window_idx=1, landmap=landmask_list[0]
         )
 
 
-def test_check_xarrays():
+def test_check_xarrays(ch_xarr_list, land_xarr_list):
     """Test that an xarray.DataArray can be used as an input."""
-    # call checker function
     chmap, landmap, basevalues, time_window, dim0 = check_inputs(
-        ch_xarr, basevalues_idx=[0], window_idx=1, landmap=land_xarr
+        ch_xarr_list, basevalues_idx=[0], window_idx=1, landmap=land_xarr_list
     )
-    # assert types
-    assert dim0 == "time"
-    assert isinstance(chmap, xr.DataArray) is True
-    assert isinstance(landmap, xr.DataArray) is True
-    assert isinstance(basevalues, list) is True
-    assert isinstance(time_window, int) is True
+    _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0)
 
 
-def test_check_list_ndarrays():
+def test_check_list_ndarrays(ch_arr_and_list, land_arr_and_list):
     """Test that a list of numpy.ndarray can be used as an input."""
-    # call checker function
+    _, ch_arr_list = ch_arr_and_list
+    _, land_arr_list = land_arr_and_list
     chmap, landmap, basevalues, time_window, dim0 = check_inputs(
         ch_arr_list, basevalues_idx=[0], window_idx=1, landmap=land_arr_list
     )
-    # assert types
-    assert dim0 == "time"
-    assert isinstance(chmap, xr.DataArray) is True
-    assert isinstance(landmap, xr.DataArray) is True
-    assert isinstance(basevalues, list) is True
-    assert isinstance(time_window, int) is True
+    _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0)
 
 
-def test_check_ndarrays():
+def test_check_ndarrays(ch_arr_and_list, land_arr_and_list):
     """Test that a numpy.ndarray can be used as an input."""
-    # call checker function
+    ch_arr, _ = ch_arr_and_list
+    land_arr, _ = land_arr_and_list
     chmap, landmap, basevalues, time_window, dim0 = check_inputs(
         ch_arr, basevalues_idx=[0], window_idx=1, landmap=land_arr
     )
-    # assert types
-    assert dim0 == "time"
-    assert isinstance(chmap, xr.DataArray) is True
-    assert isinstance(landmap, xr.DataArray) is True
-    assert isinstance(basevalues, list) is True
-    assert isinstance(time_window, int) is True
+    _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0)
 
 
-def test_check_basevalues_window():
+def test_check_basevalues_window(ch_arr_and_list, land_arr_and_list):
     """Test that basevalues and window inputs work."""
-    # call checker function
+    ch_arr, _ = ch_arr_and_list
+    land_arr, _ = land_arr_and_list
     chmap, landmap, basevalues, time_window, dim0 = check_inputs(
         ch_arr, basevalues=[0], window=1, landmap=land_arr
     )
-    # assert types
-    assert dim0 == "time"
-    assert isinstance(chmap, xr.DataArray) is True
-    assert isinstance(landmap, xr.DataArray) is True
-    assert isinstance(basevalues, list) is True
-    assert isinstance(time_window, int) is True
+    _assert_check_inputs_outputs(chmap, landmap, basevalues, time_window, dim0)
 
 
-def test_check_input_nolandmask():
+def test_check_input_nolandmask(chmask_list):
     """Test that the check input can run without a landmap."""
-    # call checker function
     chmap, landmap, basevalues, time_window, dim0 = check_inputs(
-        chmask, basevalues_idx=[0], window_idx=1
+        chmask_list, basevalues_idx=[0], window_idx=1
     )
-    # assert types
     assert dim0 == "time"
     assert isinstance(chmap, xr.DataArray) is True
     assert landmap is None
@@ -195,52 +211,52 @@ def test_check_input_notbinary_landmap():
         check_inputs(ch_bin, basevalues_idx=[0], window_idx=1, landmap=land_nonbin)
 
 
-def test_check_input_invalid_chmap():
+def test_check_input_invalid_chmap(landmask_list):
     """Test that an invalid channel map input will throw an error."""
     with pytest.raises(TypeError):
-        check_inputs("invalid", basevalues_idx=[0], window_idx=1, landmap=landmask)
+        check_inputs("invalid", basevalues_idx=[0], window_idx=1, landmap=landmask_list)
 
 
-def test_check_input_invalid_landmap():
+def test_check_input_invalid_landmap(chmask_list):
     """Test that an invalid landmap will throw an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues_idx=[0], window_idx=1, landmap="invalid")
+        check_inputs(chmask_list, basevalues_idx=[0], window_idx=1, landmap="invalid")
 
 
-def test_check_input_invalid_basevalues():
+def test_check_input_invalid_basevalues(chmask_list):
     """Test that a non-listable basevalues throws an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues=0, window_idx="invalid")
+        check_inputs(chmask_list, basevalues=0, window_idx="invalid")
 
 
-def test_check_input_invalid_basevalues_idx():
+def test_check_input_invalid_basevalues_idx(chmask_list):
     """Test that a non-listable basevalues_idx throws an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues_idx=0, window_idx="invalid")
+        check_inputs(chmask_list, basevalues_idx=0, window_idx="invalid")
 
 
-def test_check_no_basevalues_error():
+def test_check_no_basevalues_error(chmask_list):
     """No basevalues will throw an error."""
     with pytest.raises(ValueError):
-        check_inputs(chmask, window_idx="invalid")
+        check_inputs(chmask_list, window_idx="invalid")
 
 
-def test_check_input_invalid_time_window():
+def test_check_input_invalid_time_window(chmask_list):
     """Test that a non-valid time_window throws an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues_idx=[0], window="invalid")
+        check_inputs(chmask_list, basevalues_idx=[0], window="invalid")
 
 
-def test_check_input_invalid_time_window_idx():
+def test_check_input_invalid_time_window_idx(chmask_list):
     """Test that a non-valid time_window_idx throws an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues_idx=[0], window_idx="invalid")
+        check_inputs(chmask_list, basevalues_idx=[0], window_idx="invalid")
 
 
-def test_check_no_time_window():
+def test_check_no_time_window(chmask_list):
     """Test that no time_window throws an error."""
     with pytest.raises(ValueError):
-        check_inputs(chmask, basevalues_idx=[0])
+        check_inputs(chmask_list, basevalues_idx=[0])
 
 
 def test_check_input_2dchanmask():
@@ -249,24 +265,26 @@ def test_check_input_2dchanmask():
         check_inputs(np.ones((5,)), basevalues_idx=[0], window_idx=1)
 
 
-def test_check_input_diff_shapes():
+def test_check_input_diff_shapes(chmask_list):
     """Test that differently shaped channel and land masks throw an error."""
     with pytest.raises(ValueError):
         check_inputs(
-            chmask, basevalues_idx=[0], window_idx=1, landmap=np.ones((3, 3, 3))
+            chmask_list, basevalues_idx=[0], window_idx=1, landmap=np.ones((3, 3, 3))
         )
 
 
-def test_check_input_1dlandmask():
+def test_check_input_1dlandmask(chmask_list):
     """Test a 1d landmask that will throw an error."""
     with pytest.raises(TypeError):
-        check_inputs(chmask, basevalues_idx=[0], window_idx=1, landmap=np.ones((10, 1)))
+        check_inputs(
+            chmask_list, basevalues_idx=[0], window_idx=1, landmap=np.ones((10, 1))
+        )
 
 
-def test_check_input_exceedmaxvals():
+def test_check_input_exceedmaxvals(chmask_list):
     """Test a basevalue + time window combo that exceeds time indices."""
     with pytest.raises(ValueError):
-        check_inputs(chmask, basevalues_idx=[0], window_idx=100)
+        check_inputs(chmask_list, basevalues_idx=[0], window_idx=100)
 
 
 def test_check_input_invalid_list():
@@ -285,19 +303,24 @@ def test_check_input_list_wrong_shape():
 @pytest.mark.xfail(
     reason="Removed this functionality - do we want to blindly expand dims?"
 )
-def test_check_input_castlandmap():
+def test_check_input_castlandmap(chmask_list, landmask_list):
     """Test ability to cast a 2D landmask to match 3D channelmap."""
     chmap, landmap, bv, tw, dim0 = check_inputs(
-        chmask, basevalues_idx=[0], window_idx=1, landmap=landmask[0].mask[:, :]
+        chmask_list,
+        basevalues_idx=[0],
+        window_idx=1,
+        landmap=landmask_list[0].mask[:, :],
     )
     assert np.shape(chmap) == np.shape(landmap)
 
 
-# Test actual mobility functions using a simple example
+# ---------------------------------------------------------------------------
+# Tests — actual mobility functions using a simple synthetic example
 # domain is a small 4x4 region with a single 4 cell channel
 # every timestep, a cell from the channel moves over a column
 # colab notebook:
 #   https://colab.research.google.com/drive/1-lkswSZSGRkhsArLm245WMSiKvj03YyU?usp=sharing
+# ---------------------------------------------------------------------------
 
 # first define the domain and channel maps etc.
 chmap = np.zeros((5, 4, 4))
@@ -369,68 +392,22 @@ def test_channel_abandon():
     assert np.all(ch_abandon == np.array([[0.0, 0.25, 0.5, 0.75, 1.0]]))
 
 
-def test_channel_presence():
-    """Test channel presence with a regular array."""
-    chan_presence = channel_presence(chmap)
-    assert np.all(
-        chan_presence
-        == np.array(
-            [
-                [0.0, 0.8, 0.2, 0.0],
-                [0.0, 0.6, 0.4, 0.0],
-                [0.0, 0.4, 0.6, 0.0],
-                [0.0, 0.2, 0.8, 0.0],
-            ]
-        )
+@pytest.mark.parametrize(
+    "input_data",
+    [chmap, chmap_xr, chmap_xr_list, chmap_list],
+    ids=["array", "xarray", "xarray_list", "array_list"],
+)
+def test_channel_presence(input_data):
+    """channel_presence returns the same result for every supported input type."""
+    expected = np.array(
+        [
+            [0.0, 0.8, 0.2, 0.0],
+            [0.0, 0.6, 0.4, 0.0],
+            [0.0, 0.4, 0.6, 0.0],
+            [0.0, 0.2, 0.8, 0.0],
+        ]
     )
-
-
-def test_channel_presence_xarray():
-    """Test channel presence with an xarray."""
-    chan_presence = channel_presence(chmap_xr)
-    assert np.all(
-        chan_presence
-        == np.array(
-            [
-                [0.0, 0.8, 0.2, 0.0],
-                [0.0, 0.6, 0.4, 0.0],
-                [0.0, 0.4, 0.6, 0.0],
-                [0.0, 0.2, 0.8, 0.0],
-            ]
-        )
-    )
-
-
-def test_channel_presence_xarray_list():
-    """Test channel presence with a list of xarrays."""
-    chan_presence = channel_presence(chmap_xr_list)
-    assert np.all(
-        chan_presence
-        == np.array(
-            [
-                [0.0, 0.8, 0.2, 0.0],
-                [0.0, 0.6, 0.4, 0.0],
-                [0.0, 0.4, 0.6, 0.0],
-                [0.0, 0.2, 0.8, 0.0],
-            ]
-        )
-    )
-
-
-def test_channel_presence_array_list():
-    """Test channel presence with a list of arrays."""
-    chan_presence = channel_presence(chmap_list)
-    assert np.all(
-        chan_presence
-        == np.array(
-            [
-                [0.0, 0.8, 0.2, 0.0],
-                [0.0, 0.6, 0.4, 0.0],
-                [0.0, 0.4, 0.6, 0.0],
-                [0.0, 0.2, 0.8, 0.0],
-            ]
-        )
-    )
+    assert np.all(channel_presence(input_data) == expected)
 
 
 def test_invalid_list_channel_presence():

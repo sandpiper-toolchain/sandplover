@@ -5,7 +5,6 @@ import pytest
 import xarray as xr
 
 from sandplover.cube import StratigraphyCube
-from sandplover.sample_data.sample_data import golf_sandsuet
 from sandplover.strat import _adjust_elevation_by_subsidence
 from sandplover.strat import _compute_elevation_to_preservation
 from sandplover.strat import _compute_preservation_to_cube
@@ -17,35 +16,57 @@ from sandplover.strat import compute_net_to_gross
 from sandplover.strat import compute_sedimentograph
 from sandplover.strat import compute_thickness_surfaces
 
-golfcube = golf_sandsuet()
+# ---------------------------------------------------------------------------
+# Shared fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def golf_strat(golf_readonly):
+    """StratigraphyCube built from the golf dataset."""
+    return StratigraphyCube.from_DataCube(golf_readonly, dz=0.1)
+
+
+@pytest.fixture(scope="module")
+def golf_background(golf_strat, golf_eta):
+    """Background array: stratigraphy cells lying below the minimum surface ``eta``.
+
+    Pure function of the module-scoped :func:`golf_strat` and session-scoped
+    :func:`golf_eta` fixtures, so it is computed once per module and reused by
+    every sedimentograph and net-to-gross test (previously each rebuilt it
+    inline).
+    """
+    return golf_strat.Z < np.min(golf_eta.data, axis=0)
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
 
 
 class TestComputeBoxyStratigraphyVolume:
-    elev = golfcube["eta"]
-    time = golfcube["time"]
-
-    def test_returns_volume_and_elevations_given_dz(self):
-        s, e = compute_boxy_stratigraphy_volume(self.elev, self.time, dz=0.05)
+    def test_returns_volume_and_elevations_given_dz(self, golf_eta, golf_time):
+        s, e = compute_boxy_stratigraphy_volume(golf_eta, golf_time, dz=0.05)
         assert s.ndim == 3
         assert s.shape == e.shape
         assert e[1, 0, 0] - e[0, 0, 0] == pytest.approx(0.05, rel=1e-3)
 
-    def test_returns_volume_and_elevations_given_z(self):
+    def test_returns_volume_and_elevations_given_z(self, golf_eta, golf_time):
         z = np.linspace(-20, 500, 200)
-        s, e = compute_boxy_stratigraphy_volume(self.elev, self.time, z=z)
+        s, e = compute_boxy_stratigraphy_volume(golf_eta, golf_time, z=z)
         assert s.ndim == 3
         assert s.shape == e.shape
         assert np.all(e[:, 0, 0] == z)
 
-    def test_returns_volume_and_elevations_given_nz(self):
-        s, e = compute_boxy_stratigraphy_volume(self.elev, self.time, nz=33)
+    def test_returns_volume_and_elevations_given_nz(self, golf_eta, golf_time):
+        s, e = compute_boxy_stratigraphy_volume(golf_eta, golf_time, nz=33)
         assert s.ndim == 3
         assert s.shape == e.shape
         assert s.shape[0] == 33 + 1
 
-    def test_returns_volume_and_elevations_given_subsidence(self):
+    def test_returns_volume_and_elevations_given_subsidence(self, golf_eta, golf_time):
         s, e = compute_boxy_stratigraphy_volume(
-            self.elev, self.time, sigma_dist=1, nz=33
+            golf_eta, golf_time, sigma_dist=1, nz=33
         )
         assert s.ndim == 3
         assert s.shape == e.shape
@@ -54,109 +75,93 @@ class TestComputeBoxyStratigraphyVolume:
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Not yet developed."
     )
-    def test_return_cube(self):
+    def test_return_cube(self, golf_eta, golf_time):
         s, e = compute_boxy_stratigraphy_volume(
-            self.elev, self.time, dz=0.05, return_cube=True
+            golf_eta, golf_time, dz=0.05, return_cube=True
         )
 
-    def test_lessthan3d_error(self):
+    def test_lessthan3d_error(self, golf_eta, golf_time):
         with pytest.raises(
             ValueError, match=r"Input arrays must be three-dimensional."
         ):
             compute_boxy_stratigraphy_volume(
-                self.elev[:, 10, 120].squeeze(),
-                self.time[:, 10, 120].squeeze(),
+                golf_eta[:, 10, 120].squeeze(),
+                golf_time[:, 10, 120].squeeze(),
                 dz=0.05,
             )
         with pytest.raises(
             ValueError, match=r"Input arrays must be three-dimensional."
         ):
             compute_boxy_stratigraphy_volume(
-                self.elev[:, 10, :].squeeze(), self.time[:, 10, :].squeeze(), dz=0.05
+                golf_eta[:, 10, :].squeeze(), golf_time[:, 10, :].squeeze(), dz=0.05
             )
 
-    def test_bad_shape_error(self):
-        with pytest.raises(
-            ValueError, match=r"Input arrays must be three-dimensional."
-        ):
-            compute_boxy_stratigraphy_volume(
-                self.elev[:, 10, 120].squeeze(),
-                self.time[:, 10, 120].squeeze(),
-                dz=0.05,
-            )
-
-    def test_mismatch_shape_error(self):
+    def test_mismatch_shape_error(self, golf_eta, golf_time):
         with pytest.raises(
             ValueError, match=r'Mismatched input shapes "elev" and "prop".'
         ):
             compute_boxy_stratigraphy_volume(
-                self.elev[:, 10:12, 120].squeeze(),
-                self.time[:, 10, 120].squeeze(),
+                golf_eta[:, 10:12, 120].squeeze(),
+                golf_time[:, 10, 120].squeeze(),
                 dz=0.05,
             )
 
-    def test_no_z_options(self):
+    def test_no_z_options(self, golf_eta, golf_time):
         with pytest.warns(UserWarning, match=r"No specification .*"):
-            compute_boxy_stratigraphy_volume(self.elev, self.time)
+            compute_boxy_stratigraphy_volume(golf_eta, golf_time)
 
 
 class TestComputeBoxyStratigraphyCoordinates:
-    elev = golfcube["eta"]
-    time = golfcube["time"]
-
-    def test_returns_sc_dc_given_dz(self):
-        # check for the warning when no option passed
+    def test_warns_when_no_z_option(self, golf_eta):
+        # warning fires when no z-option is passed on a 3-D input
         with pytest.warns(UserWarning):
-            sc, dc = compute_boxy_stratigraphy_coordinates(self.elev)
-        # now specify dz
-        sc, dc = compute_boxy_stratigraphy_coordinates(self.elev, dz=0.05)
+            compute_boxy_stratigraphy_coordinates(golf_eta)
+
+    def test_returns_sc_dc_given_dz(self, golf_eta):
+        sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, dz=0.05)
         assert sc.shape == dc.shape
         assert sc.shape[1] == 3
-        assert sc.shape[0] > 1  # don't know how big it will be
+        assert sc.shape[0] > 1  # exact length is data-dependent
+        assert np.unique(sc[:, 0]).shape[0] > 1  # multiple z-levels are indexed
 
-    def test_returns_sc_dc(self):
-        sc, dc = compute_boxy_stratigraphy_coordinates(self.elev, dz=0.05)
-        assert sc.shape == dc.shape
-        assert sc.shape[1] == 3
-
-    def test_returns_sc_dc_return_strata(self):
+    def test_returns_sc_dc_return_strata(self, golf_eta):
         sc, dc, s = compute_boxy_stratigraphy_coordinates(
-            self.elev, dz=0.05, return_strata=True
+            golf_eta, dz=0.05, return_strata=True
         )
         assert s.ndim == 3
-        assert s.shape == self.elev.shape
+        assert s.shape == golf_eta.shape
         assert sc.shape == dc.shape
         assert sc.shape[1] == 3
 
-    def test_returns_sc_dc_given_z(self):
+    def test_returns_sc_dc_given_z(self, golf_eta):
         z = np.linspace(0, 0.25, 7)
-        sc, dc = compute_boxy_stratigraphy_coordinates(self.elev, z=z)
+        sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, z=z)
         assert np.min(sc[:, 0]) == 0
         assert np.max(sc[:, 0]) == 6
         # check that the number of z values matches len(z)
         assert np.unique(sc[:, 0]).shape[0] == len(z)
 
-    def test_returns_sc_dc_given_nz(self):
-        sc, dc = compute_boxy_stratigraphy_coordinates(self.elev, nz=13)
+    def test_returns_sc_dc_given_nz(self, golf_eta):
+        sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, nz=13)
         assert np.min(sc[:, 0]) == 0
         # check that the number of z values matches nz
         assert np.unique(sc[:, 0]).shape[0] == 13
 
-    def test_returns_sc_dc_given_subsidence(self):
-        sc, dc = compute_boxy_stratigraphy_coordinates(self.elev, sigma_dist=1, nz=13)
+    def test_returns_sc_dc_given_subsidence(self, golf_eta):
+        sc, dc = compute_boxy_stratigraphy_coordinates(golf_eta, sigma_dist=1, nz=13)
         assert np.min(sc[:, 0]) == 0
 
     @pytest.mark.xfail(
         raises=NotImplementedError, strict=True, reason="Not yet developed."
     )
-    def test_return_cube(self):
+    def test_return_cube(self, golf_eta):
         s, sc, dc = compute_boxy_stratigraphy_coordinates(
-            self.elev, dz=0.05, return_cube=True
+            golf_eta, dz=0.05, return_cube=True
         )
 
-    def test_no_z_options(self):
+    def test_no_z_options(self, golf_eta):
         with pytest.warns(UserWarning, match=r"No specification .*"):
-            compute_boxy_stratigraphy_coordinates(self.elev[:, 10, 120].squeeze())
+            compute_boxy_stratigraphy_coordinates(golf_eta[:, 10, 120].squeeze())
 
 
 class TestComputeElevationToPreservation:
@@ -411,26 +416,23 @@ class TestDetermineStratCoordinates:
         with pytest.raises(ValueError, match=r'"dz" or "nz" cannot *.'):
             _ = _determine_strat_coordinates(e, nz=-5)
 
-    def test_given_z_and_dz(self):
+    @pytest.mark.parametrize(
+        "extra_kwargs",
+        [
+            {"dz": 0.1},
+            {"nz": 0.1},
+            {"dz": 0.1, "nz": 50000},
+        ],
+        ids=["z_and_dz", "z_and_nz", "z_and_dz_and_nz"],
+    )
+    def test_given_z_takes_priority(self, extra_kwargs):
+        # z always wins regardless of which other kwargs are present
         e = np.array([0, 1, 1, 2, 1])
         z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, dz=0.1)
+        z = _determine_strat_coordinates(e, z=z_in, **extra_kwargs)
         assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
-
-    def test_given_z_and_nz(self):
-        e = np.array([0, 1, 1, 2, 1])
-        z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, nz=0.1)
-        assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
-
-    def test_given_z_and_dz_and_nz(self):
-        e = np.array([0, 1, 1, 2, 1])
-        z_in = np.arange(0, 10, step=0.2)
-        z = _determine_strat_coordinates(e, z=z_in, dz=0.1, nz=50000)
-        assert np.all(z == z_in)
-        assert z[1] - z[0] == 0.2
+        assert len(z) == len(z_in)
+        assert z[1] - z[0] == pytest.approx(0.2)
 
     def test_given_dz_and_nz(self):
         e = np.array([0, 1, 1, 2, 1])
@@ -447,16 +449,10 @@ class TestSubsidenceElevationAdjustment:
         with pytest.raises(ValueError):
             _adjust_elevation_by_subsidence(e, s)
 
-    def test_1D_sigma_dist_as_float(self):
+    @pytest.mark.parametrize("s_val", [1.0, 1], ids=["float", "int"])
+    def test_1D_sigma_dist_as_scalar(self, s_val):
         e = np.zeros((10,))
-        s = 1.0
-        adj = _adjust_elevation_by_subsidence(e, s)
-        assert np.all(adj == np.arange(-9, 1))
-
-    def test_1D_sigma_dist_as_int(self):
-        e = np.zeros((10,))
-        s = 1
-        adj = _adjust_elevation_by_subsidence(e, s)
+        adj = _adjust_elevation_by_subsidence(e, s_val)
         assert np.all(adj == np.arange(-9, 1))
 
     def test_2d_sigma_dist_3d_elev(self):
@@ -497,38 +493,33 @@ class TestSubsidenceElevationAdjustment:
 
 
 class TestComputeNetToGross:
-    golfstrat = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-
-    def test_net_to_gross_nobg(self):
+    def test_net_to_gross_nobg(self, golf_strat):
         net_to_gross = compute_net_to_gross(
-            self.golfstrat["sandfrac"], net_threshold=0.5, background=None
+            golf_strat["sandfrac"], net_threshold=0.5, background=None
         )
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_net_to_gross(self, golf_strat, golf_background):
         net_to_gross = compute_net_to_gross(
-            self.golfstrat["sandfrac"], net_threshold=0.5, background=background
+            golf_strat["sandfrac"], net_threshold=0.5, background=golf_background
         )
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross_thresh0(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_net_to_gross_thresh0(self, golf_strat, golf_background):
         net_to_gross = compute_net_to_gross(
-            self.golfstrat["sandfrac"], net_threshold=0.01, background=background
+            golf_strat["sandfrac"], net_threshold=0.01, background=golf_background
         )
         assert np.all(net_to_gross) <= 1
         assert np.all(net_to_gross) >= 0
 
-    def test_net_to_gross_nothresh_default_is_half(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_net_to_gross_nothresh_default_is_half(self, golf_strat, golf_background):
         net_to_gross_05 = compute_net_to_gross(
-            self.golfstrat["sandfrac"], net_threshold=0.5, background=background
+            golf_strat["sandfrac"], net_threshold=0.5, background=golf_background
         )
         net_to_gross_def = compute_net_to_gross(
-            self.golfstrat["sandfrac"], background=background
+            golf_strat["sandfrac"], background=golf_background
         )
         assert np.all(net_to_gross_def) <= 1
         assert np.all(net_to_gross_def) >= 0
@@ -539,39 +530,36 @@ class TestComputeNetToGross:
 
 
 class TestComputeThicknessSurfaces:
-    def test_compute_thickness_0(self):
+    def test_compute_thickness_0(self, golf_cube):
         deposit_thickness0 = compute_thickness_surfaces(
-            golfcube["eta"][0, :, :], golfcube["eta"][0, :, :]
+            golf_cube["eta"][0, :, :], golf_cube["eta"][0, :, :]
         )
         zeros = deposit_thickness0 == 0
         nans = np.isnan(deposit_thickness0)
         assert np.all(np.logical_or(zeros, nans))  # all 0 or nan
 
-    def test_compute_thickness_1(self):
+    def test_compute_thickness_1(self, golf_cube):
         deposit_thickness1 = compute_thickness_surfaces(
-            golfcube["eta"][0, :, :], golfcube["eta"][1, :, :]
+            golf_cube["eta"][0, :, :], golf_cube["eta"][1, :, :]
         )
         zeros = deposit_thickness1 == 0
         nans = np.isnan(deposit_thickness1)
         assert np.any(~np.logical_or(zeros, nans))  # any not nan or 0
 
-    def test_compute_thickness_total(self):
+    def test_compute_thickness_total(self, golf_cube):
         deposit_thickness = compute_thickness_surfaces(
-            golfcube["eta"][-1, :, :], np.min(golfcube["eta"], axis=0)
+            golf_cube["eta"][-1, :, :], np.min(golf_cube["eta"], axis=0)
         )
         # zeros = (deposit_thickness == 0)
-        gtr_hb = deposit_thickness > golfcube.aux["hb"].data
+        gtr_hb = deposit_thickness > golf_cube.aux["hb"].data
         # nans = np.isnan(deposit_thickness)
         assert np.any(gtr_hb)  # any greater than thickness
 
 
 class TestComputeSedimentograph:
-    golfstrat = StratigraphyCube.from_DataCube(golfcube, dz=0.1)
-
-    def test_two_bins(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_two_bins(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"], background=background
+            golf_strat["sandfrac"], background=golf_background
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
         assert s.shape[0] == 10  # default is 10 sections
@@ -580,22 +568,20 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_with_origin(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_two_bins_with_origin(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"], background=background, origin_idx=[3, 100]
+            golf_strat["sandfrac"], background=golf_background, origin_idx=[3, 100]
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
         assert s.shape[0] == 10  # default is 10 sections
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_more_sects(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_two_bins_more_sects(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"],
+            golf_strat["sandfrac"],
             num_sections=50,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -603,12 +589,11 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_two_bins_cust_rad(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_two_bins_cust_rad(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"],
+            golf_strat["sandfrac"],
             last_section_radius=2750,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -616,12 +601,11 @@ class TestComputeSedimentograph:
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
         assert r[-1] == 2750
 
-    def test_two_bins_cust_rad_long(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_two_bins_cust_rad_long(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"],
+            golf_strat["sandfrac"],
             last_section_radius=4000,
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -630,12 +614,11 @@ class TestComputeSedimentograph:
         assert r[-1] == 4000
         assert np.any(np.isnan(s))  # should be some nan
 
-    def test_five_bins(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
+    def test_five_bins(self, golf_strat, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["sandfrac"],
+            golf_strat["sandfrac"],
             sediment_bins=np.linspace(0, 1, num=6, endpoint=True),
-            background=background,
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
@@ -644,15 +627,13 @@ class TestComputeSedimentograph:
         assert r.shape[0] == s.shape[0]
         assert b.shape[0] - 1 == s.shape[1]  # edges - 1 is shape of sedgraph
 
-    def test_time_variable(self):
-        background = self.golfstrat.Z < np.min(golfcube["eta"].data, axis=0)
-
+    def test_time_variable(self, golf_strat, golf_cube, golf_background):
         s, r, b = compute_sedimentograph(
-            self.golfstrat["time"],
+            golf_strat["time"],
             num_sections=50,
             last_section_radius=2750,
-            sediment_bins=np.linspace(0, float(golfcube.t[-1]), num=5),
-            background=background,
+            sediment_bins=np.linspace(0, float(golf_cube.t[-1]), num=5),
+            background=golf_background,
             origin_idx=[3, 100],
         )
         assert np.all(np.logical_or(s <= 1, np.isnan(s)))
